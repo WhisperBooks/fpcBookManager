@@ -22,7 +22,8 @@ uses
   {$ifdef unix} cthreads, BaseUnix, {$endif}
   {$ifdef windows} Windows, {$endif}
   Classes, SysUtils, Types,
-  uVersion, uLinkCommon, uLinkSite, uNet, uLog, uSettings, uLibrary, uAnnounce, uActivate, uReaders, uServer;
+  uVersion, uLinkCommon, uLinkSite, uNet, uLog, uSettings, uLibrary, uAnnounce, uBonjour, uActivate, uReaders,
+  uServer;
 
 // "Parameter not used" (5024) is off from here: the system's signal and
 // console handlers have their parameter whether it is read or not.
@@ -169,6 +170,7 @@ var
   Readers: TReaders;
   Server: TBookServer;
   Announcer: TAnnouncer;
+  Advert: TBonjourAdvert;
   Port, Count: Integer;
   Bytes: Int64;
   List: TStringDynArray;
@@ -193,6 +195,10 @@ begin
   if ASettings.AdminToken <> '' then
     Log('admin: an admin token is set');
   Announcer := TAnnouncer.Create(ASettings, Port);
+  // the Apple TV, the iPhone and the iPad find the server by this only
+  Advert := TBonjourAdvert.Create(ASettings.Name, Port, ['app', 'id', 'v'],
+    [APP_SERVER, ASettings.Id, VersionText]);
+  Log('bonjour: %s', [Advert.State]);
   AskClaimedInBackground(ASettings);
   // a moment for the accept to begin, then until stopped
   while not Quit do
@@ -204,8 +210,19 @@ begin
       ExitCode := 1;
       Break;
     end;
+    // renamed (the admin program): the service is advertised under the
+    // new name
+    if Advert.Name <> ASettings.Name then
+    begin
+      FreeAndNil(Advert);
+      Advert := TBonjourAdvert.Create(ASettings.Name, Port, ['app', 'id', 'v'],
+        [APP_SERVER, ASettings.Id, VersionText]);
+      Log('bonjour: %s', [Advert.State]);
+    end;
   end;
   Log('ending');
+  // off Bonjour first: its goodbye on the network (up to 2 s)
+  FreeAndNil(Advert);
   Announcer.Terminate;
   Announcer.WaitFor;
   Announcer.SayBye;

@@ -98,6 +98,8 @@ type
     procedure ButtonAddTypedClick(Sender: TObject);
     procedure ButtonBrowseUpClick(Sender: TObject);
     procedure ButtonConfirmReaderClick(Sender: TObject);
+    { Enter in the reader's code box is the Pair button. }
+    procedure EditReaderCodeKeyPress(Sender: TObject; var Key: char);
     procedure ButtonConnectClick(Sender: TObject);
     procedure ButtonFindClick(Sender: TObject);
     procedure ButtonJoinClick(Sender: TObject);
@@ -1221,6 +1223,16 @@ begin
     on E: EAdmin do
       Failed(E);
   end;
+end;
+
+procedure TAdminForm.EditReaderCodeKeyPress(Sender: TObject; var Key: char);
+begin
+  if Key <> #13 then
+    Exit;
+  // taken: no beep, and nothing else acts on it
+  Key := #0;
+  if ButtonConfirmReader.Enabled then
+    ButtonConfirmReaderClick(ButtonConfirmReader);
 end;
 
 procedure TAdminForm.ButtonConfirmReaderClick(Sender: TObject);

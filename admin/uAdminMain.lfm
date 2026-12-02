@@ -516,6 +516,7 @@ object AdminForm: TAdminForm
         Anchors = [akLeft, akBottom]
         MaxLength = 12
         TabOrder = 6
+        OnKeyPress = EditReaderCodeKeyPress
       end
       object ButtonConfirmReader: TButton
         Left = 428

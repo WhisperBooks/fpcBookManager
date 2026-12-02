@@ -138,4 +138,37 @@ and it has met no reader. server/bookmanagerd.lpi is NOT in the zip (the
 owner's file): uReaders.pas is found by the uses clause; the IDE lists it
 in the project only once he adds it.
 
-Last number used: 9
+Delivery 10: BONJOUR FROM THE SERVER ON WINDOWS (server/uBonjour.pas,
+new: the port of epubunum's TBonjourAdvert - dnsapi.dll's
+DnsServiceRegister, _epubunum._tcp, TXT app / id / v). The Apple TV's log
+of 2026-12-02 showed why its panel only waited: ReaderTVOS finds
+BookManager by Bonjour ONLY (BonjourFinder.swift; it takes no UDP in and
+has NO typed address - I had said it had one: wrong), and it announces
+itself by unicast UDP only to a BookManager it found. This server did no
+Bonjour, so the TV never saw it and never announced. The server logs
+"bonjour: ..." at its start; a rename advertises it again under the new
+name. The completion callback runs on a thread Windows made: it touches
+no string and writes no log. NOT COMPILED.
+- ReaderTVOS, seen in the same log, NOT fixed here (another repo): at
+  01:33:41 "bonjour: the browse failed - -65569: DefunctConnection" after
+  the app came back from the background, and no browse after it -
+  lookAgainIfNothing starts one only while NO name has an address, and
+  the old name kept its address. Until that is fixed the TV app is closed
+  and opened again (not just brought back) before a test.
+- uBonjour.pas is not in the owner's .lpi; found by the uses clause.
+
+Delivery 11: Enter in the reader's code box is the Pair button (the
+owner, 15:32). Delivery 10 RAN: the server logged "bonjour: on the network
+as ...", the Apple TV (ReaderTVOS 0.0.42) found it, announced itself,
+showed its code and PAIRED (server-asks, delivery 9's uReaders), and
+listed and covered all 24 books from this server - the first reader, and
+/books and the cover reads of /book or /slice, proven. Playing a book from
+this server is NOT yet seen.
+- Seen on the TV, ReaderTVOS's to fix, not this repo's: its wait text
+  says "open its reader tab" (this server has none - the Devices tab of
+  the admin program is the place); and every book twice, once available
+  and once not - it keeps the closed Delphi BookManager's list ("1
+  BookManager list(s) kept from before, 24 book(s)") beside this
+  server's, the same files under two BookManagers.
+
+Last number used: 11

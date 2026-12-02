@@ -58,9 +58,9 @@ Two more ways in, for what the site does not cover yet:
 
 **Most readers show a code themselves** (the Apple TV, iPhone, iPad,
 Android phones and TVs, the desktop reader): open the reader's link panel
-("Get books from BookManager"; an Apple device needs the server's address
-typed there - the server does no Bonjour on Windows), and the reader
-appears on the admin program's Devices tab. **Ask it to pair**, type the
+("Get books from BookManager"; an Apple device finds the server by Bonjour,
+which the server does on Windows - on Linux see `--avahi` below), and the
+reader appears on the admin program's Devices tab. **Ask it to pair**, type the
 code it shows, **Pair**. The server sends its id with its name
 (`notes/Link-id-proposal.md`), for readers that will keep the pairing under
 the id.
@@ -139,7 +139,8 @@ are in `BookManagerAdmin.ini` in the user's configuration folder.
 
 ## Not built yet
 
-- Bonjour from the server itself (Windows; on Linux the Avahi file above).
+- Bonjour from the server itself on Linux and macOS (Windows has it; on
+  Linux the Avahi file above).
 - Sending books to a device (offers, uploads), fetching from EpubBuilder,
   covers, an index sent ahead - everything of BookManager that is not
   serving.
