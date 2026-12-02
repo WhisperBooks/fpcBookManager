@@ -1,0 +1,17 @@
+# build output
+lib/
+backup/
+*.o
+*.ppu
+*.compiled
+*.res
+*.rsj
+*.lps
+*.or
+*.dbg
+*.exe
+server/bookmanagerd
+admin/BookManagerAdmin
+# never a filled-in settings file
+bookmanagerd.json
+BookManagerAdmin.ini

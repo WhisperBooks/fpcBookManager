@@ -1,0 +1,28 @@
+# systemd unit for bookmanagerd on a Raspberry Pi (or any Linux).
+#
+#   sudo useradd --system --create-home --home-dir /var/lib/bookmanager bookmanager
+#   sudo install -m 755 bookmanagerd /usr/local/bin/
+#   sudo -u bookmanager bookmanagerd --add-folder /srv/books
+#   sudo -u bookmanager bookmanagerd --activate ABCD-EFGH-JKMN
+#   sudo install -m 644 bookmanagerd.service /etc/systemd/system/
+#   sudo systemctl enable --now bookmanagerd
+#
+# The settings are in /var/lib/bookmanager/.config/bookmanagerd/bookmanagerd.json.
+# Stop the service before changing them from the command line.
+
+[Unit]
+Description=BookManager without a window (epubunum)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=bookmanager
+ExecStart=/usr/local/bin/bookmanagerd
+Restart=on-failure
+RestartSec=5
+# it only reads the books
+ProtectSystem=full
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

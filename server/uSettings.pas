@@ -1,0 +1,747 @@
+(* The server's settings: who it is, its book folders, its place at the
+  link site and the programs paired with it - one JSON file, written
+  whole and put in place by a rename each time something changes.
+
+  The file holds secrets (the link site's key, the tokens): on Linux it
+  is made readable by its owner only. Every method may be called from any
+  thread. *)
+unit uSettings;
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  Classes, SysUtils, Types, SyncObjs, fpjson;
+
+type
+  { A program paired with the server. }
+  TPairing = record
+    { Its id: a reader's link id, or its install id at the link site. }
+    Id: string;
+    { Its name, as it said it (the device's name). }
+    Name: string;
+    { ROLE_READER or ROLE_ADMIN. }
+    Role: string;
+    { Its token. }
+    Token: string;
+    { When it was paired (text, UTC). }
+    Since: string;
+    { How it was paired: 'code' or 'ticket'. }
+    How: string;
+    { When it last called (0 = not since the server started). Not kept. }
+    Seen: TDateTime;
+    { The address it last called from. Not kept. }
+    From: string;
+  end;
+
+  { The settings. }
+  TSettings = class
+  private
+    { Guards every field. }
+    FLock: TCriticalSection;
+    { The file. }
+    FFileName: string;
+    { The server's id. }
+    FId: string;
+    { Its name. }
+    FName: string;
+    { The first HTTP port tried. }
+    FPort: Integer;
+    { Whether a 6-digit code is offered (shown in the admin program). }
+    FCodePairing: Boolean;
+    { The key the link site gave ('' = not made known). }
+    FSiteKey: string;
+    { The link site's address ('' = the real one). }
+    FSiteUrl: string;
+    { What the owner calls the server at the link site. }
+    FSiteLabel: string;
+    { Whether an account has the server (kept; asked again at each start
+      when the site is reached). }
+    FClaimed: Boolean;
+    { A token typed into the admin program in place of a pairing ('' =
+      none). }
+    FAdminToken: string;
+    { The folders whose books are served. }
+    FFolders: TStringList;
+    { Addresses the announcements are also sent to. }
+    FDirect: TStringList;
+    { The programs paired. }
+    FPaired: array of TPairing;
+    { Writes the file; the lock is held. }
+    procedure SaveLocked;
+    { The index of the pairing with id AId, -1 = none; the lock is held. }
+    function IndexOfId(const AId: string): Integer;
+  public
+    { The settings of AFileName, read if it exists, else made (a new id,
+      the name "BookManager on <machine>") and written. }
+    constructor Create(const AFileName: string);
+    { Frees them. }
+    destructor Destroy; override;
+    { The file. }
+    function FileName: string;
+    { The server's id. }
+    function Id: string;
+    { Its name. }
+    function Name: string;
+    { The first HTTP port tried. }
+    function Port: Integer;
+    { Whether a 6-digit code is offered. }
+    function CodePairing: Boolean;
+    { The link site's key ('' = not made known). }
+    function SiteKey: string;
+    { The link site's address ('' = the real one). }
+    function SiteUrl: string;
+    { What the owner calls the server at the link site. }
+    function SiteLabel: string;
+    { Whether an account has the server. }
+    function Claimed: Boolean;
+    { The admin token ('' = none). }
+    function AdminToken: string;
+    { The book folders. }
+    function Folders: TStringDynArray;
+    { The addresses announced to besides the broadcasts. }
+    function Direct: TStringDynArray;
+    { A new name (kept). Readers find their token by the server's NAME:
+      those paired must pair again. }
+    procedure SetName(const AName: string);
+    { Another first port (kept; used at the next start). }
+    procedure SetPort(APort: Integer);
+    { Whether a 6-digit code is offered (kept). }
+    procedure SetCodePairing(AValue: Boolean);
+    { The link site's key and the label it was registered with (kept). }
+    procedure SetSite(const AKey, ALabel: string);
+    { A new id (kept): when the link site knows the old one and its key
+      was lost. Every pairing is dropped - the readers knew the old id. }
+    procedure NewId;
+    { Whether an account has the server (kept). }
+    procedure SetClaimed(AValue: Boolean);
+    { The admin token (kept; '' = none). }
+    procedure SetAdminToken(const AToken: string);
+    { The book folders (kept): empty lines and doubles left out. }
+    procedure SetFolders(const AFolders: array of string);
+    { The addresses announced to (kept). }
+    procedure SetDirect(const AHosts: array of string);
+    { Whose token AToken is: False when nobody's. The admin token gives
+      a pairing with the id 'admin-token'. }
+    function FindToken(const AToken: string; out APairing: TPairing): Boolean;
+    { A call came with AToken: when, from where, and under which name
+      ('' = not said). }
+    procedure Touch(const AToken, AName, AFrom: string);
+    { Pairs the program AId (kept): its new token. A pairing of the same
+      id is replaced. }
+    function AddPairing(const AId, AName, ARole, AHow: string): string;
+    { Ends the pairing of AId (kept): False when there was none. }
+    function RemovePairing(const AId: string): Boolean;
+    { The pairings without their tokens, as JSON. The caller frees it. }
+    function PairedJson: TJSONArray;
+    { How many are paired. }
+    function PairedCount: Integer;
+  end;
+
+{ The folder the settings are kept in when none is named: the user's
+  configuration folder for "bookmanagerd". }
+function DefaultSettingsFile: string;
+
+implementation
+
+uses
+  DateUtils, {$ifdef unix} BaseUnix, {$endif} uLinkCommon;
+
+const
+  { The text a time is kept as. }
+  STAMP = 'yyyy"-"mm"-"dd"T"hh":"nn":"ss"Z"';
+
+function DefaultSettingsFile: string;
+begin
+  Result := IncludeTrailingPathDelimiter(GetAppConfigDir(False)) + 'bookmanagerd.json';
+end;
+
+{ The strings of a JSON array of AObject (nothing when it is not there). }
+procedure ReadStrings(AObject: TJSONObject; const AName: string; AInto: TStringList);
+var
+  A: TJSONData;
+  I: Integer;
+begin
+  AInto.Clear;
+  A := AObject.Find(AName, jtArray);
+  if A = nil then
+    Exit;
+  for I := 0 to A.Count - 1 do
+    if (A.Items[I].JSONType = jtString) and (Trim(A.Items[I].AsString) <> '') then
+      AInto.Add(Trim(A.Items[I].AsString));
+end;
+
+{ A list's lines as a JSON array. }
+function StringsJson(AList: TStringList): TJSONArray;
+var
+  I: Integer;
+begin
+  Result := TJSONArray.Create;
+  for I := 0 to AList.Count - 1 do
+    Result.Add(AList[I]);
+end;
+
+{ A list's lines as an array. }
+function StringsArray(AList: TStringList): TStringDynArray;
+var
+  I: Integer;
+begin
+  SetLength(Result, AList.Count);
+  for I := 0 to AList.Count - 1 do
+    Result[I] := AList[I];
+end;
+
+{ TSettings }
+
+constructor TSettings.Create(const AFileName: string);
+var
+  L: TStringList;
+  Root: TJSONObject;
+  A: TJSONData;
+  O: TJSONObject;
+  I: Integer;
+  P: TPairing;
+begin
+  inherited Create;
+  FLock := TCriticalSection.Create;
+  FFolders := TStringList.Create;
+  FDirect := TStringList.Create;
+  FFileName := ExpandFileName(AFileName);
+  FPort := LINK_HTTP_PORT;
+  FCodePairing := True;
+  Root := nil;
+  if FileExists(FFileName) then
+  begin
+    L := TStringList.Create;
+    try
+      L.LoadFromFile(FFileName);
+      Root := ParseJsonObject(L.Text);
+    finally
+      L.Free;
+    end;
+    // never start over on a file that is there but cannot be read: its
+    // pairings and the link site's key would be lost with the next save
+    if Root = nil then
+      raise Exception.CreateFmt('the settings in %s are not readable JSON: mend the file or move it away',
+        [FFileName]);
+  end;
+  if Root <> nil then
+    try
+      FId := CleanId(JStr(Root, 'id'));
+      FName := Trim(JStr(Root, 'name'));
+      FPort := JInt(Root, 'port', LINK_HTTP_PORT);
+      FCodePairing := JBool(Root, 'codePairing', True);
+      FSiteKey := JStr(Root, 'siteKey');
+      FSiteUrl := Trim(JStr(Root, 'siteUrl'));
+      FSiteLabel := JStr(Root, 'siteLabel');
+      FClaimed := JBool(Root, 'claimed', False) and (FSiteKey <> '');
+      FAdminToken := Trim(JStr(Root, 'adminToken'));
+      ReadStrings(Root, 'folders', FFolders);
+      ReadStrings(Root, 'direct', FDirect);
+      A := Root.Find('paired', jtArray);
+      if A <> nil then
+        for I := 0 to A.Count - 1 do
+          if A.Items[I] is TJSONObject then
+          begin
+            O := TJSONObject(A.Items[I]);
+            P.Id := CleanId(JStr(O, 'id'));
+            P.Name := JStr(O, 'name');
+            P.Role := JStr(O, 'role', ROLE_READER);
+            P.Token := JStr(O, 'token');
+            P.Since := JStr(O, 'since');
+            P.How := JStr(O, 'how');
+            P.Seen := 0;
+            P.From := '';
+            // only the two roles there are: anything else reads books
+            if P.Role <> ROLE_ADMIN then
+              P.Role := ROLE_READER;
+            if (P.Id <> '') and (P.Token <> '') then
+            begin
+              SetLength(FPaired, Length(FPaired) + 1);
+              FPaired[High(FPaired)] := P;
+            end;
+          end;
+    finally
+      Root.Free;
+    end;
+  if (FPort < 1) or (FPort > 65535) then
+    FPort := LINK_HTTP_PORT;
+  if (FId = '') or (FName = '') then
+  begin
+    if FId = '' then
+      FId := NewLinkId;
+    if FName = '' then
+    begin
+      FName := MachineName;
+      if FName <> '' then
+        FName := APP_SERVER + ' on ' + FName
+      else
+        FName := APP_SERVER;
+    end;
+    FLock.Enter;
+    try
+      SaveLocked;
+    finally
+      FLock.Leave;
+    end;
+  end;
+end;
+
+destructor TSettings.Destroy;
+begin
+  FFolders.Free;
+  FDirect.Free;
+  FLock.Free;
+  inherited Destroy;
+end;
+
+procedure TSettings.SaveLocked;
+var
+  Root, O: TJSONObject;
+  A: TJSONArray;
+  L: TStringList;
+  I: Integer;
+  Temp: string;
+begin
+  Root := TJSONObject.Create;
+  L := TStringList.Create;
+  try
+    Root.Add('id', FId);
+    Root.Add('name', FName);
+    Root.Add('port', FPort);
+    Root.Add('codePairing', FCodePairing);
+    Root.Add('siteKey', FSiteKey);
+    Root.Add('siteUrl', FSiteUrl);
+    Root.Add('siteLabel', FSiteLabel);
+    Root.Add('claimed', FClaimed);
+    Root.Add('adminToken', FAdminToken);
+    Root.Add('folders', StringsJson(FFolders));
+    Root.Add('direct', StringsJson(FDirect));
+    A := TJSONArray.Create;
+    Root.Add('paired', A);
+    for I := 0 to High(FPaired) do
+    begin
+      O := TJSONObject.Create;
+      O.Add('id', FPaired[I].Id);
+      O.Add('name', FPaired[I].Name);
+      O.Add('role', FPaired[I].Role);
+      O.Add('token', FPaired[I].Token);
+      O.Add('since', FPaired[I].Since);
+      O.Add('how', FPaired[I].How);
+      A.Add(O);
+    end;
+    L.Text := Root.FormatJSON;
+    ForceDirectories(ExtractFilePath(FFileName));
+    // written beside the file and put in its place whole
+    Temp := FFileName + '.tmp';
+    L.SaveToFile(Temp);
+    {$ifdef unix}
+    // its owner only: the key and the tokens are in it
+    fpChmod(Temp, &600);
+    {$endif}
+    if FileExists(FFileName) and not DeleteFile(FFileName) then
+      raise Exception.CreateFmt('the settings could not be written to %s', [FFileName]);
+    if not RenameFile(Temp, FFileName) then
+      raise Exception.CreateFmt('the settings could not be written to %s', [FFileName]);
+  finally
+    L.Free;
+    Root.Free;
+  end;
+end;
+
+function TSettings.IndexOfId(const AId: string): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  for I := 0 to High(FPaired) do
+    if FPaired[I].Id = AId then
+      Exit(I);
+end;
+
+function TSettings.FileName: string;
+begin
+  Result := FFileName;
+end;
+
+function TSettings.Id: string;
+begin
+  FLock.Enter;
+  try
+    Result := FId;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TSettings.Name: string;
+begin
+  FLock.Enter;
+  try
+    Result := FName;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TSettings.Port: Integer;
+begin
+  FLock.Enter;
+  try
+    Result := FPort;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TSettings.CodePairing: Boolean;
+begin
+  FLock.Enter;
+  try
+    Result := FCodePairing;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TSettings.SiteKey: string;
+begin
+  FLock.Enter;
+  try
+    Result := FSiteKey;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TSettings.SiteUrl: string;
+begin
+  FLock.Enter;
+  try
+    Result := FSiteUrl;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TSettings.SiteLabel: string;
+begin
+  FLock.Enter;
+  try
+    Result := FSiteLabel;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TSettings.Claimed: Boolean;
+begin
+  FLock.Enter;
+  try
+    Result := FClaimed;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TSettings.AdminToken: string;
+begin
+  FLock.Enter;
+  try
+    Result := FAdminToken;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TSettings.Folders: TStringDynArray;
+begin
+  FLock.Enter;
+  try
+    Result := StringsArray(FFolders);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TSettings.Direct: TStringDynArray;
+begin
+  FLock.Enter;
+  try
+    Result := StringsArray(FDirect);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TSettings.SetName(const AName: string);
+begin
+  if Trim(AName) = '' then
+    Exit;
+  FLock.Enter;
+  try
+    FName := Trim(AName);
+    SaveLocked;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TSettings.SetPort(APort: Integer);
+begin
+  if (APort < 1) or (APort > 65535) then
+    Exit;
+  FLock.Enter;
+  try
+    FPort := APort;
+    SaveLocked;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TSettings.SetCodePairing(AValue: Boolean);
+begin
+  FLock.Enter;
+  try
+    FCodePairing := AValue;
+    SaveLocked;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TSettings.SetSite(const AKey, ALabel: string);
+begin
+  FLock.Enter;
+  try
+    FSiteKey := AKey;
+    FSiteLabel := ALabel;
+    SaveLocked;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TSettings.NewId;
+begin
+  FLock.Enter;
+  try
+    FId := NewLinkId;
+    FSiteKey := '';
+    FClaimed := False;
+    SetLength(FPaired, 0);
+    SaveLocked;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TSettings.SetClaimed(AValue: Boolean);
+begin
+  FLock.Enter;
+  try
+    if FClaimed <> AValue then
+    begin
+      FClaimed := AValue;
+      SaveLocked;
+    end;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TSettings.SetAdminToken(const AToken: string);
+begin
+  FLock.Enter;
+  try
+    FAdminToken := Trim(AToken);
+    SaveLocked;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+{ AValues into AList: trimmed, no empty lines, no doubles. }
+procedure FillList(AList: TStringList; const AValues: array of string);
+var
+  I: Integer;
+  S: string;
+begin
+  AList.Clear;
+  for I := 0 to High(AValues) do
+  begin
+    S := Trim(AValues[I]);
+    if (S <> '') and (AList.IndexOf(S) < 0) then
+      AList.Add(S);
+  end;
+end;
+
+procedure TSettings.SetFolders(const AFolders: array of string);
+begin
+  FLock.Enter;
+  try
+    FillList(FFolders, AFolders);
+    SaveLocked;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TSettings.SetDirect(const AHosts: array of string);
+begin
+  FLock.Enter;
+  try
+    FillList(FDirect, AHosts);
+    SaveLocked;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TSettings.FindToken(const AToken: string; out APairing: TPairing): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  APairing.Id := '';
+  APairing.Name := '';
+  APairing.Role := '';
+  APairing.Token := '';
+  APairing.Since := '';
+  APairing.How := '';
+  APairing.Seen := 0;
+  APairing.From := '';
+  if AToken = '' then
+    Exit;
+  FLock.Enter;
+  try
+    for I := 0 to High(FPaired) do
+      if SameSecret(FPaired[I].Token, AToken) then
+      begin
+        APairing := FPaired[I];
+        Exit(True);
+      end;
+    if SameSecret(FAdminToken, AToken) then
+    begin
+      APairing.Id := 'admin-token';
+      APairing.Name := 'the admin token';
+      APairing.Role := ROLE_ADMIN;
+      APairing.Token := FAdminToken;
+      Result := True;
+    end;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TSettings.Touch(const AToken, AName, AFrom: string);
+var
+  I: Integer;
+begin
+  if AToken = '' then
+    Exit;
+  FLock.Enter;
+  try
+    for I := 0 to High(FPaired) do
+      if SameSecret(FPaired[I].Token, AToken) then
+      begin
+        FPaired[I].Seen := Now;
+        FPaired[I].From := AFrom;
+        // the name it goes by now (kept with the next save)
+        if (AName <> '') and (Length(AName) <= 80) then
+          FPaired[I].Name := AName;
+        Break;
+      end;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TSettings.AddPairing(const AId, AName, ARole, AHow: string): string;
+var
+  I: Integer;
+begin
+  Result := NewToken;
+  FLock.Enter;
+  try
+    I := IndexOfId(AId);
+    if I < 0 then
+    begin
+      SetLength(FPaired, Length(FPaired) + 1);
+      I := High(FPaired);
+    end;
+    FPaired[I].Id := AId;
+    FPaired[I].Name := AName;
+    FPaired[I].Role := ARole;
+    FPaired[I].Token := Result;
+    FPaired[I].Since := FormatDateTime(STAMP, LocalTimeToUniversal(Now));
+    FPaired[I].How := AHow;
+    FPaired[I].Seen := 0;
+    FPaired[I].From := '';
+    SaveLocked;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TSettings.RemovePairing(const AId: string): Boolean;
+var
+  I, K: Integer;
+begin
+  FLock.Enter;
+  try
+    I := IndexOfId(AId);
+    Result := I >= 0;
+    if not Result then
+      Exit;
+    for K := I to High(FPaired) - 1 do
+      FPaired[K] := FPaired[K + 1];
+    SetLength(FPaired, Length(FPaired) - 1);
+    SaveLocked;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TSettings.PairedJson: TJSONArray;
+var
+  I: Integer;
+  O: TJSONObject;
+begin
+  Result := TJSONArray.Create;
+  FLock.Enter;
+  try
+    for I := 0 to High(FPaired) do
+    begin
+      O := TJSONObject.Create;
+      O.Add('id', FPaired[I].Id);
+      O.Add('name', FPaired[I].Name);
+      O.Add('role', FPaired[I].Role);
+      O.Add('since', FPaired[I].Since);
+      O.Add('how', FPaired[I].How);
+      O.Add('from', FPaired[I].From);
+      // seconds since its last call, -1 = none since the server started
+      if FPaired[I].Seen = 0 then
+        O.Add('idle', -1)
+      else
+        O.Add('idle', Integer(SecondsBetween(Now, FPaired[I].Seen)));
+      Result.Add(O);
+    end;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TSettings.PairedCount: Integer;
+begin
+  FLock.Enter;
+  try
+    Result := Length(FPaired);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+end.

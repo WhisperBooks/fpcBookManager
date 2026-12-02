@@ -1,0 +1,1111 @@
+(* The server's HTTP side: the link as a reader sees a BookManager
+  (epubunum's notes/Link-protocol.md, section 5 - /info, pairing, /books,
+  /book, /slice) and the calls of the admin program (/admin/...,
+  notes/Admin-protocol.md here).
+
+  fphttpserver, which comes with Free Pascal: a thread a connection, one
+  request a connection. Every answer is JSON except /book and /slice;
+  errors are ok false with an "error" text and a fitting status.
+
+  WHO MAY CALL WHAT
+  - /info, /pair, /pair/confirm, /pair/ticket: anybody on the network
+    (the pairing calls are limited for everybody together).
+  - everything else: a token (X-Link-Token, or token= in the address).
+  - /admin/...: a token whose pairing has the role "admin" - a ticket of
+    the link site handed over by an installation called BookManagerAdmin
+    of the same account, or the settings' admin token.
+
+  PAIRING WITHOUT A SCREEN
+  - by a ticket of the link site (/pair/ticket), when an account has the
+    server;
+  - by the 6-digit code (/pair, /pair/confirm - a reader that asks the
+    server, the protocol's section 6a): the code is never printed or
+    logged, it is shown by the admin program, which asks /admin/status. *)
+unit uServer;
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  Classes, SysUtils, SyncObjs, fphttpserver, httpdefs, fpjson, uSettings, uLibrary;
+
+type
+  { What a request is, read once. }
+  TCall = record
+    { GET, POST. }
+    Method: string;
+    { The path, lower case: '/books'. }
+    Doc: string;
+    { The address's query, still encoded. }
+    Query: string;
+    { The body (a POST's JSON). }
+    Body: string;
+    { The token sent ('' = none). }
+    Token: string;
+    { X-Link-Client, decoded: the caller's name. }
+    ClientName: string;
+    { The address it came from. }
+    From: string;
+    { The Range header. }
+    Range: string;
+    { Whether Token is a pairing's. }
+    Paired: Boolean;
+    { That pairing. }
+    Who: TPairing;
+  end;
+
+  { The HTTP server. }
+  TBookServer = class
+  private
+    { Who the server is, and who is paired. }
+    FSettings: TSettings;
+    { The books. }
+    FLibrary: TLibrary;
+    { fphttpserver's server. }
+    FHttp: TFPHTTPServer;
+    { The thread it accepts in. }
+    FThread: TThread;
+    { Backing field of Port. }
+    FPort: Integer;
+    { When it started. }
+    FStarted: TDateTime;
+    { Guards the pairing fields below. }
+    FLock: TCriticalSection;
+    { The code offered ('' = none). }
+    FPairCode: string;
+    { Who asked for it: its id. }
+    FPairClient: string;
+    { Who asked for it: its name. }
+    FPairName: string;
+    { The code works until then. }
+    FPairUntil: TDateTime;
+    { Wrong codes so far. }
+    FPairWrong: Integer;
+    { Refused in the admin program. }
+    FPairRefused: Boolean;
+    { No code is offered until then. }
+    FPairBlockedUntil: TDateTime;
+    { How often a code was ended by wrong codes in a row. }
+    FPairBurnt: Integer;
+    { The minute the refused tickets are counted in began then. }
+    FTicketSince: TDateTime;
+    { Tickets refused in it. }
+    FTicketWrong: Integer;
+    { fphttpserver's event: a request. }
+    procedure HandleRequest(Sender: TObject; var ARequest: TFPHTTPConnectionRequest;
+      var AResponse: TFPHTTPConnectionResponse);
+    { fphttpserver's event: a connection went wrong (a player that hung
+      up in the middle of a slice). }
+    procedure HandleError(Sender: TObject; E: Exception);
+    { Whether a ticket of the link site is taken now. }
+    function TakesTickets: Boolean;
+    { GET /info. }
+    procedure DoInfo(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+    { POST /pair. }
+    procedure DoPair(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+    { POST /pair/confirm. }
+    procedure DoPairConfirm(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+    { POST /pair/ticket. }
+    procedure DoPairTicket(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+    { GET /space. }
+    procedure DoSpace(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+    { GET /book. }
+    procedure DoBook(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+    { GET /slice. }
+    procedure DoSlice(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+    { Everything under /admin/. }
+    procedure DoAdmin(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+    { GET /admin/status' answer. }
+    function StatusJson: TJSONObject;
+    { POST /admin/config: the settings a JSON body names. }
+    procedure ApplyConfig(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+    { GET /admin/browse. }
+    procedure DoBrowse(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+  public
+    { A server for ASettings' identity and ALibrary's books; not started. }
+    constructor Create(ASettings: TSettings; ALibrary: TLibrary);
+    { Frees what is the server's own; the HTTP server is left to the
+      process's end (fphttpserver's accept does not come back by itself). }
+    destructor Destroy; override;
+    { Starts listening on the settings' port or the next free of the nine
+      after it: the port. Raises when none is free. }
+    function Start: Integer;
+    { Whether it still listens. }
+    function Running: Boolean;
+    { The port listened on (0 = not started). }
+    property Port: Integer read FPort;
+  end;
+
+implementation
+
+uses
+  DateUtils, Math, Types, httpprotocol, uLinkCommon, uLinkSite, uNet, uLog, uVersion, uActivate;
+
+type
+  { Bytes AStart .. AStart + ALength - 1 of a file as a stream of its
+    own: fphttpserver sends a stream from its first byte to its last. }
+  TWindowStream = class(TStream)
+  private
+    { The file (owned). }
+    FFile: TFileStream;
+    { Where the window begins in the file. }
+    FStart: Int64;
+    { The window's length. }
+    FLength: Int64;
+    { The place in the window. }
+    FPos: Int64;
+  protected
+    { The window's length. }
+    function GetSize: Int64; override;
+  public
+    { A window on AFile, which is freed with it. }
+    constructor Create(AFile: TFileStream; AStart, ALength: Int64);
+    { Closes the file. }
+    destructor Destroy; override;
+    { Reads within the window. }
+    function Read(var Buffer; Count: Longint): Longint; override;
+    { Nothing is written. }
+    function Write(const Buffer; Count: Longint): Longint; override;
+    { Moves within the window. }
+    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+  end;
+
+  { The thread fphttpserver accepts in (Active := True does not come
+    back). }
+  TServeThread = class(TThread)
+  private
+    { The server. }
+    FHttp: TFPHTTPServer;
+  protected
+    { Listens. }
+    procedure Execute; override;
+  public
+    { Starts listening with AHttp. }
+    constructor Create(AHttp: TFPHTTPServer);
+  end;
+
+{ TWindowStream }
+
+constructor TWindowStream.Create(AFile: TFileStream; AStart, ALength: Int64);
+begin
+  inherited Create;
+  FFile := AFile;
+  FStart := AStart;
+  FLength := ALength;
+  FPos := 0;
+end;
+
+destructor TWindowStream.Destroy;
+begin
+  FFile.Free;
+  inherited Destroy;
+end;
+
+function TWindowStream.GetSize: Int64;
+begin
+  Result := FLength;
+end;
+
+function TWindowStream.Read(var Buffer; Count: Longint): Longint;
+begin
+  Result := 0;
+  if (Count <= 0) or (FPos >= FLength) then
+    Exit;
+  if Count > FLength - FPos then
+    Count := Longint(FLength - FPos);
+  FFile.Position := FStart + FPos;
+  Result := FFile.Read(Buffer, Count);
+  if Result > 0 then
+    Inc(FPos, Result);
+end;
+
+function TWindowStream.Write(const Buffer; Count: Longint): Longint;
+begin
+  Result := 0;
+end;
+
+function TWindowStream.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+begin
+  case Origin of
+    soBeginning: FPos := Offset;
+    soCurrent: FPos := FPos + Offset;
+    soEnd: FPos := FLength + Offset;
+  end;
+  if FPos < 0 then
+    FPos := 0;
+  if FPos > FLength then
+    FPos := FLength;
+  Result := FPos;
+end;
+
+{ TServeThread }
+
+constructor TServeThread.Create(AHttp: TFPHTTPServer);
+begin
+  FHttp := AHttp;
+  inherited Create(False);
+end;
+
+procedure TServeThread.Execute;
+begin
+  try
+    FHttp.Active := True;
+  except
+    on E: Exception do
+      Log('http: the server stopped: %s', [E.Message]);
+  end;
+end;
+
+{ Answers }
+
+{ Sends AStream (freed by the response) as the whole answer. }
+procedure SendStream(AResponse: TFPHTTPConnectionResponse; ACode: Integer; const AType: string;
+  AStream: TStream; ALength: Int64);
+begin
+  AResponse.Code := ACode;
+  AResponse.ContentType := AType;
+  AResponse.ContentStream := AStream;
+  AResponse.FreeContentStream := True;
+  // the property is 32 bits wide: a longer answer writes the header itself
+  if ALength <= High(Longint) then
+    AResponse.ContentLength := Longint(ALength)
+  else
+    AResponse.SetHeader(hhContentLength, IntToStr(ALength));
+end;
+
+{ Sends a text of JSON. }
+procedure SendText(AResponse: TFPHTTPConnectionResponse; ACode: Integer; const AText: string);
+var
+  S: TStringStream;
+begin
+  S := TStringStream.Create(AText);
+  SendStream(AResponse, ACode, 'application/json; charset=utf-8', S, S.Size);
+end;
+
+{ Sends a JSON object (freed here). }
+procedure SendJson(AResponse: TFPHTTPConnectionResponse; AJson: TJSONObject);
+begin
+  try
+    SendText(AResponse, 200, AJson.AsJSON);
+  finally
+    AJson.Free;
+  end;
+end;
+
+{ Sends ok true and nothing else. }
+procedure SendOk(AResponse: TFPHTTPConnectionResponse);
+var
+  O: TJSONObject;
+begin
+  O := TJSONObject.Create;
+  O.Add('ok', True);
+  SendJson(AResponse, O);
+end;
+
+{ Sends an error: ok false and why. }
+procedure SendError(AResponse: TFPHTTPConnectionResponse; ACode: Integer; const AWhy: string);
+var
+  O: TJSONObject;
+begin
+  O := TJSONObject.Create;
+  try
+    O.Add('ok', False);
+    O.Add('error', AWhy);
+    SendText(AResponse, ACode, O.AsJSON);
+  finally
+    O.Free;
+  end;
+end;
+
+{ A name or an id a caller gave, safe to keep and to show: one line, at
+  most 80 characters. }
+function Tidy(const AText: string): string;
+var
+  I: Integer;
+begin
+  Result := Trim(AText);
+  for I := 1 to Length(Result) do
+    if Result[I] < ' ' then
+      Result[I] := ' ';
+  if Length(Result) > 80 then
+    SetLength(Result, 80);
+end;
+
+{ TBookServer }
+
+constructor TBookServer.Create(ASettings: TSettings; ALibrary: TLibrary);
+begin
+  inherited Create;
+  FSettings := ASettings;
+  FLibrary := ALibrary;
+  FLock := TCriticalSection.Create;
+end;
+
+destructor TBookServer.Destroy;
+begin
+  // FHttp and FThread stay: the accept only ends with the process
+  FLock.Free;
+  inherited Destroy;
+end;
+
+function TBookServer.Start: Integer;
+var
+  I, P: Integer;
+begin
+  P := 0;
+  for I := 0 to LINK_HTTP_PORTS - 1 do
+    if (FSettings.Port + I <= 65535) and PortFree(FSettings.Port + I) then
+    begin
+      P := FSettings.Port + I;
+      Break;
+    end;
+  if P = 0 then
+    raise Exception.CreateFmt('no free port from %d to %d', [FSettings.Port,
+      FSettings.Port + LINK_HTTP_PORTS - 1]);
+  FHttp := TFPHTTPServer.Create(nil);
+  FHttp.Port := P;
+  FHttp.Threaded := True;
+  FHttp.OnRequest := @HandleRequest;
+  FHttp.OnRequestError := @HandleError;
+  FPort := P;
+  FStarted := Now;
+  FThread := TServeThread.Create(FHttp);
+  Result := P;
+end;
+
+function TBookServer.Running: Boolean;
+begin
+  Result := (FThread <> nil) and not FThread.Finished;
+end;
+
+function TBookServer.TakesTickets: Boolean;
+begin
+  Result := (FSettings.SiteKey <> '') and FSettings.Claimed;
+end;
+
+procedure TBookServer.HandleError(Sender: TObject; E: Exception);
+begin
+  // a reader that hangs up in the middle of an answer is everyday: no line
+end;
+
+procedure TBookServer.HandleRequest(Sender: TObject; var ARequest: TFPHTTPConnectionRequest;
+  var AResponse: TFPHTTPConnectionResponse);
+var
+  Call: TCall;
+  Url: string;
+  P: Integer;
+begin
+  try
+    Url := ARequest.URL;
+    P := Pos('?', Url);
+    if P > 0 then
+    begin
+      Call.Query := Copy(Url, P + 1, MaxInt);
+      Url := Copy(Url, 1, P - 1);
+    end
+    else
+      Call.Query := ARequest.QueryString;
+    Call.Doc := LowerCase(Url);
+    Call.Method := UpperCase(ARequest.Method);
+    Call.Body := ARequest.Content;
+    Call.From := ARequest.RemoteAddress;
+    Call.Range := ARequest.GetFieldByName('Range');
+    Call.ClientName := Tidy(UrlDecode(ARequest.GetFieldByName('X-Link-Client')));
+    Call.Token := Trim(ARequest.GetFieldByName('X-Link-Token'));
+    // a player sets no headers: its address carries the token (/slice)
+    if Call.Token = '' then
+      Call.Token := QueryValue(Call.Query, 'token');
+    Call.Paired := FSettings.FindToken(Call.Token, Call.Who);
+
+    // who it is, and pairing: no token needed
+    if Call.Doc = '/info' then
+    begin
+      DoInfo(Call, AResponse);
+      Exit;
+    end;
+    if Call.Doc = '/pair' then
+    begin
+      DoPair(Call, AResponse);
+      Exit;
+    end;
+    if Call.Doc = '/pair/confirm' then
+    begin
+      DoPairConfirm(Call, AResponse);
+      Exit;
+    end;
+    if Call.Doc = '/pair/ticket' then
+    begin
+      DoPairTicket(Call, AResponse);
+      Exit;
+    end;
+
+    // everything else: paired programs only
+    if not Call.Paired then
+    begin
+      SendError(AResponse, 401, 'not paired - pair with this ' + APP_SERVER + ' first');
+      Exit;
+    end;
+    FSettings.Touch(Call.Token, Call.ClientName, Call.From);
+
+    if Call.Doc = '/books' then
+      SendText(AResponse, 200, FLibrary.BooksJson)
+    else if Call.Doc = '/book' then
+      DoBook(Call, AResponse)
+    else if Call.Doc = '/slice' then
+      DoSlice(Call, AResponse)
+    else if Call.Doc = '/space' then
+      DoSpace(Call, AResponse)
+    else if Call.Doc = '/taken' then
+      // nothing is offered yet, so nothing was
+      SendText(AResponse, 200, '{"ok":false}')
+    else if Call.Doc = '/bye' then
+      SendOk(AResponse)
+    else if (Call.Doc = '/upload') or (Call.Doc = '/upload/check') then
+      SendError(AResponse, 507, 'this ' + APP_SERVER + ' takes no files')
+    else if Copy(Call.Doc, 1, 7) = '/admin/' then
+    begin
+      if Call.Who.Role = ROLE_ADMIN then
+        DoAdmin(Call, AResponse)
+      else
+        SendError(AResponse, 403, 'this pairing reads books; it may not manage the server');
+    end
+    else
+      SendError(AResponse, 404, 'no such call');
+  except
+    on E: Exception do
+    begin
+      Log('http: %s %s from %s: %s', [Call.Method, Call.Doc, Call.From, E.Message]);
+      try
+        // an answer half made is dropped
+        if AResponse.ContentStream <> nil then
+        begin
+          AResponse.ContentStream.Free;
+          AResponse.ContentStream := nil;
+        end;
+        SendError(AResponse, 500, E.Message);
+      except
+        // nothing more to say
+      end;
+    end;
+  end;
+end;
+
+procedure TBookServer.DoInfo(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+var
+  O: TJSONObject;
+begin
+  O := TJSONObject.Create;
+  O.Add('link', LINK_VERSION);
+  O.Add('app', APP_SERVER);
+  O.Add('name', FSettings.Name);
+  O.Add('id', FSettings.Id);
+  O.Add('paired', ACall.Paired);
+  // it takes a ticket of the link site in place of the code
+  O.Add('ticket', TakesTickets);
+  // beyond the protocol: it has no screen (a code it offers is shown by
+  // its admin program), and which version it is
+  O.Add('headless', True);
+  O.Add('version', VersionText);
+  SendJson(AResponse, O);
+end;
+
+procedure TBookServer.DoPair(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+var
+  Client, Name: string;
+  Blocked: Boolean;
+  Wait: Integer;
+  O: TJSONObject;
+begin
+  if not FSettings.CodePairing then
+  begin
+    SendError(AResponse, 403, 'this ' + APP_SERVER +
+      ' has no screen and pairs through link.epubunum.com only');
+    Exit;
+  end;
+  Client := CleanId(Tidy(QueryValue(ACall.Query, 'client')));
+  if Client = '' then
+    Client := ACall.From;
+  Name := ACall.ClientName;
+  if Name = '' then
+    Name := Client;
+  // /pair needs no token, so anyone on the network can call it: a new
+  // call never gives a fresh code (and five fresh guesses) while one is
+  // still good, and after a code was ended by wrong codes none is
+  // offered for a while - else the code is guessed by asking again
+  Wait := 0;
+  FLock.Enter;
+  try
+    Blocked := Now < FPairBlockedUntil;
+    if Blocked then
+      Wait := SecondsBetween(FPairBlockedUntil, Now) + 1
+    else if (FPairCode <> '') and (Now <= FPairUntil) and not FPairRefused then
+      // the code offered is still good: it stays, with its wrong codes
+      Name := FPairName
+    else
+    begin
+      FPairCode := NewPairCode;
+      FPairClient := Client;
+      FPairName := Name;
+      FPairUntil := IncMinute(Now, LINK_PAIR_MINUTES);
+      FPairWrong := 0;
+      FPairRefused := False;
+    end;
+  finally
+    FLock.Leave;
+  end;
+  if Blocked then
+  begin
+    SendError(AResponse, 429, Format('too many wrong codes: ask again in %d s', [Wait]));
+    Exit;
+  end;
+  // (never the code itself in the log)
+  Log('pairing: %s at %s asks for a code - it is shown in the admin program', [Name, ACall.From]);
+  O := TJSONObject.Create;
+  O.Add('ok', True);
+  O.Add('message', 'Type the code the admin program of ' + FSettings.Name + ' shows');
+  SendJson(AResponse, O);
+end;
+
+procedure TBookServer.DoPairConfirm(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+var
+  Client, Code, Why, Name, Token: string;
+  O: TJSONObject;
+begin
+  Client := CleanId(Tidy(QueryValue(ACall.Query, 'client')));
+  Code := Trim(QueryValue(ACall.Query, 'code'));
+  Why := '';
+  Name := '';
+  FLock.Enter;
+  try
+    if FPairRefused then
+      Why := 'the connection was refused on ' + APP_SERVER
+    else if (FPairCode = '') or (Now > FPairUntil) then
+    begin
+      FPairCode := '';
+      Why := 'no code is offered now: ask again';
+    end
+    else if not SameSecret(Code, FPairCode) then
+    begin
+      Inc(FPairWrong);
+      Why := 'wrong code';
+      if FPairWrong >= LINK_PAIR_TRIES then
+      begin
+        FPairCode := '';
+        // the next code waits: 30 s, 1 min, 2 min ... an hour
+        if FPairBurnt < 16 then
+          Inc(FPairBurnt);
+        FPairBlockedUntil := IncSecond(Now,
+          Min(Int64(LINK_PAIR_WAIT) shl (FPairBurnt - 1), Int64(LINK_PAIR_WAIT_MAX)));
+        Why := 'wrong code five times: ask again';
+      end;
+    end
+    else
+    begin
+      FPairCode := '';
+      FPairBurnt := 0;
+      if Client = '' then
+        Client := FPairClient;
+      Name := FPairName;
+    end;
+  finally
+    FLock.Leave;
+  end;
+  if Why <> '' then
+  begin
+    Log('pairing: refused (%s) for %s', [Why, ACall.From]);
+    SendError(AResponse, 403, Why);
+    Exit;
+  end;
+  if ACall.ClientName <> '' then
+    Name := ACall.ClientName;
+  if Name = '' then
+    Name := Client;
+  // a pairing by the code reads books; managing needs the link site's
+  // word (a ticket) or the admin token
+  Token := FSettings.AddPairing(Client, Name, ROLE_READER, 'code');
+  Log('pairing: %s paired by the code', [Name]);
+  O := TJSONObject.Create;
+  O.Add('ok', True);
+  O.Add('token', Token);
+  SendJson(AResponse, O);
+end;
+
+procedure TBookServer.DoPairTicket(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+var
+  Ticket, Why, Name, Role, Token: string;
+  Site: TLinkSite;
+  Install: TLinkSiteInstall;
+  Ended, Good: Boolean;
+  O: TJSONObject;
+begin
+  if not TakesTickets then
+  begin
+    SendError(AResponse, 404, APP_SERVER + ' takes no tickets: no account at the link site has it yet');
+    Exit;
+  end;
+  Ticket := Trim(QueryValue(ACall.Query, 'ticket'));
+  // each ticket looked at is a call to the site: not without end
+  FLock.Enter;
+  try
+    if SecondsBetween(Now, FTicketSince) >= 60 then
+    begin
+      FTicketSince := Now;
+      FTicketWrong := 0;
+    end;
+    Ended := FTicketWrong >= LINK_TICKET_TRIES;
+  finally
+    FLock.Leave;
+  end;
+  if Ended then
+  begin
+    SendError(AResponse, 429, 'too many tickets refused: wait a minute');
+    Exit;
+  end;
+  Why := '';
+  Good := False;
+  Install.InstallId := '';
+  Install.App := '';
+  Install.Title := '';
+  Install.Os := '';
+  // what the site's tickets look like: nothing else is sent to it
+  if (Length(Ticket) = 64) then
+  begin
+    Site := TLinkSite.Create(APP_SERVER, FSettings.Id, FSettings.SiteKey, FSettings.SiteUrl);
+    try
+      try
+        Install := Site.Check(Ticket);
+        Good := Install.InstallId <> '';
+      except
+        on E: Exception do
+          Why := E.Message;
+      end;
+    finally
+      Site.Free;
+    end;
+  end;
+  if not Good then
+  begin
+    FLock.Enter;
+    try
+      Inc(FTicketWrong);
+    finally
+      FLock.Leave;
+    end;
+    if Why = '' then
+      Why := 'the ticket is not good';
+    Log('pairing: a ticket from %s was refused: %s', [ACall.From, Why]);
+    SendError(AResponse, 403, Why);
+    Exit;
+  end;
+  // who it is and what it may do is the SITE's word, never the caller's:
+  // only the admin program manages the server
+  if Install.App = APP_ADMIN then
+    Role := ROLE_ADMIN
+  else
+    Role := ROLE_READER;
+  Name := ACall.ClientName;
+  if Name = '' then
+    Name := Tidy(Install.Title);
+  if Name = '' then
+    Name := Tidy(Install.App);
+  Token := FSettings.AddPairing(CleanId(Install.InstallId), Name, Role, 'ticket');
+  Log('pairing: %s (%s) paired by a ticket of the link site as %s', [Name, Install.App, Role]);
+  O := TJSONObject.Create;
+  O.Add('ok', True);
+  O.Add('token', Token);
+  O.Add('role', Role);
+  SendJson(AResponse, O);
+end;
+
+procedure TBookServer.DoSpace(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+var
+  O, B: TJSONObject;
+  List: TStringDynArray;
+  Folder: string;
+begin
+  List := FLibrary.Folders;
+  Folder := '';
+  if Length(List) > 0 then
+    Folder := List[0];
+  O := TJSONObject.Create;
+  B := TJSONObject.Create;
+  B.Add('folder', Folder);
+  B.Add('free', FreeSpace(Folder));
+  O.Add('books', B);
+  B := TJSONObject.Create;
+  B.Add('folder', '');
+  B.Add('free', Int64(0));
+  O.Add('audio', B);
+  O.Add('reserve', Int64(0));
+  SendJson(AResponse, O);
+end;
+
+procedure TBookServer.DoBook(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+var
+  Path: string;
+  Offset, Wanted, Size, Count: Int64;
+  F: TFileStream;
+begin
+  Path := QueryValue(ACall.Query, 'path');
+  Offset := StrToInt64Def(QueryValue(ACall.Query, 'offset'), 0);
+  Wanted := StrToInt64Def(QueryValue(ACall.Query, 'length'), -1);
+  if not FLibrary.MayGet(Path) then
+  begin
+    SendError(AResponse, 404, 'no such book');
+    Exit;
+  end;
+  F := TFileStream.Create(Path, fmOpenRead or fmShareDenyWrite);
+  Size := F.Size;
+  if (Offset < 0) or (Offset > Size) then
+    Offset := 0;
+  if Wanted >= 0 then
+  begin
+    // a block of a streamed book: exactly those bytes
+    Count := Min(Min(Wanted, Int64(LINK_RANGE_MAX)), Size - Offset);
+    SendStream(AResponse, 200, 'application/octet-stream', TWindowStream.Create(F, Offset, Count), Count);
+  end
+  else
+  begin
+    // the book from there to its end
+    Count := Size - Offset;
+    SendStream(AResponse, 200, 'application/epub+zip', TWindowStream.Create(F, Offset, Count), Count);
+  end;
+  AResponse.SetCustomHeader('X-Link-Size', IntToStr(Size));
+  AResponse.SetCustomHeader('X-Link-Offset', IntToStr(Offset));
+end;
+
+procedure TBookServer.DoSlice(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+var
+  Path, Kind: string;
+  Offset, Wanted, Size, First, Last: Int64;
+  F: TFileStream;
+begin
+  Path := QueryValue(ACall.Query, 'path');
+  Offset := StrToInt64Def(QueryValue(ACall.Query, 'offset'), -1);
+  Wanted := StrToInt64Def(QueryValue(ACall.Query, 'length'), -1);
+  if not FLibrary.MayGet(Path) then
+  begin
+    SendError(AResponse, 404, 'no such book');
+    Exit;
+  end;
+  F := TFileStream.Create(Path, fmOpenRead or fmShareDenyWrite);
+  Size := F.Size;
+  // (two numbers of a caller are never added before they are checked)
+  if (Offset < 0) or (Wanted <= 0) or (Offset > Size) or (Wanted > Size - Offset) then
+  begin
+    F.Free;
+    SendError(AResponse, 416, 'no such part of the book');
+    Exit;
+  end;
+  Kind := Tidy(QueryValue(ACall.Query, 'type'));
+  if Kind = '' then
+    Kind := 'audio/mp4';
+  // a Range is RELATIVE TO THE SLICE: the player sees a file of its own
+  if ParseByteRange(ACall.Range, Wanted, First, Last) then
+  begin
+    SendStream(AResponse, 206, Kind, TWindowStream.Create(F, Offset + First, Last - First + 1),
+      Last - First + 1);
+    AResponse.SetCustomHeader('Content-Range', Format('bytes %d-%d/%d', [First, Last, Wanted]));
+  end
+  else
+    SendStream(AResponse, 200, Kind, TWindowStream.Create(F, Offset, Wanted), Wanted);
+  AResponse.SetCustomHeader('Accept-Ranges', 'bytes');
+end;
+
+function TBookServer.StatusJson: TJSONObject;
+var
+  O, P: TJSONObject;
+  A: TJSONArray;
+  List: TStringDynArray;
+  I, Count: Integer;
+  Bytes: Int64;
+begin
+  Result := TJSONObject.Create;
+  try
+    Result.Add('ok', True);
+    Result.Add('app', APP_SERVER);
+    Result.Add('name', FSettings.Name);
+    Result.Add('id', FSettings.Id);
+    Result.Add('version', VersionText);
+    Result.Add('os', MachineOs);
+    Result.Add('address', PrimaryAddress);
+    Result.Add('port', FPort);
+    Result.Add('uptime', Int64(SecondsBetween(Now, FStarted)));
+    Result.Add('settings', FSettings.FileName);
+    Result.Add('codePairing', FSettings.CodePairing);
+    O := TJSONObject.Create;
+    O.Add('registered', FSettings.SiteKey <> '');
+    O.Add('claimed', FSettings.Claimed);
+    O.Add('tickets', TakesTickets);
+    Result.Add('site', O);
+    // the folders, and whether each is there
+    A := TJSONArray.Create;
+    Result.Add('folders', A);
+    List := FLibrary.Folders;
+    for I := 0 to High(List) do
+    begin
+      O := TJSONObject.Create;
+      O.Add('path', List[I]);
+      O.Add('exists', DirectoryExists(List[I]));
+      O.Add('free', FreeSpace(List[I]));
+      A.Add(O);
+    end;
+    A := TJSONArray.Create;
+    Result.Add('direct', A);
+    List := FSettings.Direct;
+    for I := 0 to High(List) do
+      A.Add(List[I]);
+    FLibrary.Totals(Count, Bytes);
+    Result.Add('books', Count);
+    Result.Add('bytes', Bytes);
+    Result.Add('paired', FSettings.PairedJson);
+    // the code a reader waits for: shown by the admin program, typed on
+    // the reader
+    P := nil;
+    FLock.Enter;
+    try
+      if (FPairCode <> '') and (Now <= FPairUntil) and not FPairRefused then
+      begin
+        P := TJSONObject.Create;
+        P.Add('client', FPairClient);
+        P.Add('name', FPairName);
+        P.Add('code', FPairCode);
+        P.Add('seconds', Integer(SecondsBetween(FPairUntil, Now)));
+      end;
+    finally
+      FLock.Leave;
+    end;
+    if P <> nil then
+      Result.Add('pairing', P)
+    else
+      Result.Add('pairing', TJSONNull.Create);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+procedure TBookServer.ApplyConfig(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+var
+  Body: TJSONObject;
+  V: TJSONData;
+  List: TStringDynArray;
+  I: Integer;
+  S: string;
+
+  { The strings of the array AName of the body into List: False when the
+    body has none. }
+  function Strings(const AName: string): Boolean;
+  var
+    K: Integer;
+  begin
+    V := Body.Find(AName, jtArray);
+    Result := V <> nil;
+    SetLength(List, 0);
+    if not Result then
+      Exit;
+    for K := 0 to V.Count - 1 do
+      if V.Items[K].JSONType = jtString then
+      begin
+        SetLength(List, Length(List) + 1);
+        List[High(List)] := V.Items[K].AsString;
+      end;
+  end;
+
+begin
+  Body := ParseJsonObject(ACall.Body);
+  if Body = nil then
+  begin
+    SendError(AResponse, 400, 'the settings are sent as a JSON object');
+    Exit;
+  end;
+  try
+    S := Tidy(JStr(Body, 'name'));
+    if (S <> '') and (S <> FSettings.Name) then
+    begin
+      FSettings.SetName(S);
+      Log('admin: %s named the server "%s" - readers find their pairing by the name and must pair again',
+        [ACall.Who.Name, S]);
+    end;
+    V := Body.Find('codePairing', jtBoolean);
+    if (V <> nil) and (V.AsBoolean <> FSettings.CodePairing) then
+    begin
+      FSettings.SetCodePairing(V.AsBoolean);
+      Log('admin: %s set pairing by the code to %s', [ACall.Who.Name, BoolToStr(V.AsBoolean, 'on', 'off')]);
+    end;
+    if Strings('folders') then
+    begin
+      // a folder is named whole (nothing relative to wherever the server
+      // was started), without a delimiter at its end unless it is the top
+      // of a tree or a drive
+      for I := 0 to High(List) do
+      begin
+        S := Trim(List[I]);
+        if Pos(#0, S) > 0 then
+          S := '';
+        if S <> '' then
+          S := ExpandFileName(S);
+        if Length(S) > 3 then
+          S := ExcludeTrailingPathDelimiter(S);
+        List[I] := S;
+      end;
+      FSettings.SetFolders(List);
+      FLibrary.SetFolders(FSettings.Folders);
+      Log('admin: %s set the book folders (%d)', [ACall.Who.Name, Length(FSettings.Folders)]);
+    end;
+    if Strings('direct') then
+    begin
+      FSettings.SetDirect(List);
+      Log('admin: %s set the addresses announced to (%d)', [ACall.Who.Name, Length(List)]);
+    end;
+  finally
+    Body.Free;
+  end;
+  SendJson(AResponse, StatusJson);
+end;
+
+procedure TBookServer.DoBrowse(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+var
+  Path, Parent: string;
+  Dirs: TStringList;
+  Roots: TStringDynArray;
+  Books, I: Integer;
+  O, D: TJSONObject;
+  A: TJSONArray;
+begin
+  Path := QueryValue(ACall.Query, 'path');
+  O := TJSONObject.Create;
+  Dirs := TStringList.Create;
+  try
+    O.Add('ok', True);
+    A := TJSONArray.Create;
+    if Path = '' then
+    begin
+      // where choosing starts
+      O.Add('path', '');
+      O.Add('parent', '');
+      O.Add('books', 0);
+      O.Add('dirs', A);
+      Roots := BrowseRoots;
+      for I := 0 to High(Roots) do
+      begin
+        D := TJSONObject.Create;
+        D.Add('name', Roots[I]);
+        D.Add('path', Roots[I]);
+        A.Add(D);
+      end;
+    end
+    else
+    begin
+      Path := ExpandFileName(Path);
+      if Length(Path) > 3 then
+        Path := ExcludeTrailingPathDelimiter(Path);
+      if not BrowseFolder(Path, Dirs, Books) then
+      begin
+        A.Free;
+        SendError(AResponse, 404, 'no such folder');
+        Exit;
+      end;
+      // a folder's parent; the top of a drive or of the tree leads back
+      // to where choosing starts
+      Parent := ExtractFileDir(ExcludeTrailingPathDelimiter(Path));
+      if (Parent = ExcludeTrailingPathDelimiter(Path)) or (Parent = Path) then
+        Parent := '';
+      O.Add('path', Path);
+      O.Add('parent', Parent);
+      O.Add('books', Books);
+      O.Add('dirs', A);
+      for I := 0 to Dirs.Count - 1 do
+      begin
+        D := TJSONObject.Create;
+        D.Add('name', Dirs[I]);
+        D.Add('path', IncludeTrailingPathDelimiter(Path) + Dirs[I]);
+        A.Add(D);
+      end;
+    end;
+    SendText(AResponse, 200, O.AsJSON);
+  finally
+    Dirs.Free;
+    O.Free;
+  end;
+end;
+
+procedure TBookServer.DoAdmin(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+var
+  O: TJSONObject;
+  Next: Integer;
+  S: string;
+begin
+  if ACall.Doc = '/admin/status' then
+    SendJson(AResponse, StatusJson)
+  else if ACall.Doc = '/admin/config' then
+  begin
+    if ACall.Method = 'POST' then
+      ApplyConfig(ACall, AResponse)
+    else
+      SendJson(AResponse, StatusJson);
+  end
+  else if ACall.Doc = '/admin/log' then
+  begin
+    O := TJSONObject.Create;
+    O.Add('ok', True);
+    O.Add('lines', LogSince(StrToIntDef(QueryValue(ACall.Query, 'from'), 0), Next));
+    O.Add('next', Next);
+    SendJson(AResponse, O);
+  end
+  else if ACall.Doc = '/admin/browse' then
+    DoBrowse(ACall, AResponse)
+  else if ACall.Method <> 'POST' then
+    // what changes something is a POST
+    SendError(AResponse, 404, 'no such call')
+  else if ACall.Doc = '/admin/rescan' then
+  begin
+    FLibrary.SetFolders(FSettings.Folders);
+    SendJson(AResponse, StatusJson);
+  end
+  else if ACall.Doc = '/admin/unpair' then
+  begin
+    S := CleanId(QueryValue(ACall.Query, 'id'));
+    if FSettings.RemovePairing(S) then
+    begin
+      Log('admin: %s ended the pairing of %s', [ACall.Who.Name, S]);
+      SendJson(AResponse, StatusJson);
+    end
+    else
+      SendError(AResponse, 404, 'no such pairing');
+  end
+  else if ACall.Doc = '/admin/pair/refuse' then
+  begin
+    FLock.Enter;
+    try
+      // the reader's next confirm is told so
+      if FPairCode <> '' then
+        FPairRefused := True;
+    finally
+      FLock.Leave;
+    end;
+    Log('admin: %s refused the pairing asked for', [ACall.Who.Name]);
+    SendJson(AResponse, StatusJson);
+  end
+  else if ACall.Doc = '/admin/site/activate' then
+  begin
+    // the one-time key of the site's "Make a key", sent on by the admin
+    // program in place of --activate
+    try
+      S := Activate(FSettings, QueryValue(ACall.Query, 'key'), FSettings.SiteLabel);
+    except
+      on E: ELinkSite do
+      begin
+        SendError(AResponse, 403, E.Message);
+        Exit;
+      end;
+    end;
+    Log('link site: %s', [S]);
+    SendJson(AResponse, StatusJson);
+  end
+  else
+    SendError(AResponse, 404, 'no such call');
+end;
+
+end.

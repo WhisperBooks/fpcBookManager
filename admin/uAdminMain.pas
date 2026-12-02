@@ -1,0 +1,1143 @@
+(* BookManagerAdmin's window: a headless BookManager (bookmanagerd) set up
+  and looked after from another computer.
+
+  Four tabs:
+  - Server: find it (it announces itself) or type its address; get the
+    right to manage it - by a ticket of https://link.epubunum.com when
+    this program and the server are in the same account, or by the admin
+    token the server made ("bookmanagerd --admin-token"); this program's
+    own place in the account; the server's name.
+  - Library: the folders whose books it serves, chosen by walking the
+    SERVER's folders.
+  - Devices: who is paired; the 6-digit code a reader waits for (the
+    server has no screen to show it on); ending a pairing.
+  - Log: the server's log.
+
+  Every call to the server and to the link site is made from the window's
+  own thread and blocks it for as long as it takes (milliseconds on the
+  home network; the timeouts when something is away). The server is asked
+  for its state every 2 s while this program may manage it.
+
+  The settings (this program's id, its key at the link site, the tokens
+  the servers gave it) are in BookManagerAdmin.ini in the user's
+  configuration folder. *)
+unit uAdminMain;
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  Classes, SysUtils, Forms, Controls, Graphics, Dialogs, StdCtrls, ComCtrls, ExtCtrls, IniFiles, fpjson,
+  uAdminClient;
+
+type
+  { The window. }
+  TAdminForm = class(TForm)
+    ButtonActivate: TButton;
+    ButtonAddFolder: TButton;
+    ButtonAddTyped: TButton;
+    ButtonBrowseUp: TButton;
+    ButtonConnect: TButton;
+    ButtonFind: TButton;
+    ButtonJoin: TButton;
+    ButtonOpenSite: TButton;
+    ButtonPair: TButton;
+    ButtonRefuse: TButton;
+    ButtonRemoveFolder: TButton;
+    ButtonRename: TButton;
+    ButtonRescan: TButton;
+    ButtonUnpair: TButton;
+    ButtonUseToken: TButton;
+    CheckCode: TCheckBox;
+    ClaimTimer: TTimer;
+    EditActivate: TEdit;
+    EditAddress: TEdit;
+    EditFolder: TEdit;
+    EditName: TEdit;
+    EditToken: TEdit;
+    GroupAccount: TGroupBox;
+    GroupAuth: TGroupBox;
+    GroupFind: TGroupBox;
+    GroupName: TGroupBox;
+    LabelAccount: TLabel;
+    LabelActivate: TLabel;
+    LabelAddress: TLabel;
+    LabelAuth: TLabel;
+    LabelBooks: TLabel;
+    LabelBrowse: TLabel;
+    LabelCode: TLabel;
+    LabelFolders: TLabel;
+    LabelPairing: TLabel;
+    LabelServer: TLabel;
+    LabelToken: TLabel;
+    LabelTyped: TLabel;
+    ListBrowse: TListBox;
+    ListDevices: TListView;
+    ListFolders: TListBox;
+    ListFound: TListBox;
+    MemoLog: TMemo;
+    Pages: TPageControl;
+    PanelCode: TPanel;
+    PollTimer: TTimer;
+    StatusBar: TStatusBar;
+    TabDevices: TTabSheet;
+    TabLibrary: TTabSheet;
+    TabLog: TTabSheet;
+    TabServer: TTabSheet;
+    procedure ButtonActivateClick(Sender: TObject);
+    procedure ButtonAddFolderClick(Sender: TObject);
+    procedure ButtonAddTypedClick(Sender: TObject);
+    procedure ButtonBrowseUpClick(Sender: TObject);
+    procedure ButtonConnectClick(Sender: TObject);
+    procedure ButtonFindClick(Sender: TObject);
+    procedure ButtonJoinClick(Sender: TObject);
+    procedure ButtonOpenSiteClick(Sender: TObject);
+    procedure ButtonPairClick(Sender: TObject);
+    procedure ButtonRefuseClick(Sender: TObject);
+    procedure ButtonRemoveFolderClick(Sender: TObject);
+    procedure ButtonRenameClick(Sender: TObject);
+    procedure ButtonRescanClick(Sender: TObject);
+    procedure ButtonUnpairClick(Sender: TObject);
+    procedure ButtonUseTokenClick(Sender: TObject);
+    procedure CheckCodeClick(Sender: TObject);
+    procedure ClaimTimerTimer(Sender: TObject);
+    procedure FormCreate(Sender: TObject);
+    procedure FormDestroy(Sender: TObject);
+    procedure ListBrowseDblClick(Sender: TObject);
+    procedure ListFoundClick(Sender: TObject);
+    procedure PollTimerTimer(Sender: TObject);
+  private
+    { This program's settings. }
+    FIni: TIniFile;
+    { This program's id: its install id at the link site. }
+    FId: string;
+    { Its key at the link site ('' = not made known). }
+    FSiteKey: string;
+    { Whether an account has it. }
+    FClaimed: Boolean;
+    { The page the code shown is typed on. }
+    FCodeUrl: string;
+    { The code shown works until then. }
+    FClaimUntil: TDateTime;
+    { The server connected to (nil = none). }
+    FClient: TAdminClient;
+    { Its id. }
+    FServerId: string;
+    { Its name. }
+    FServerName: string;
+    { Whether it takes tickets of the link site. }
+    FServerTickets: Boolean;
+    { Whether this program may manage it. }
+    FAdmin: Boolean;
+    { The next line of its log to ask for. }
+    FLogNext: Integer;
+    { Calls in a row it did not answer. }
+    FFails: Integer;
+    { Timer ticks since the last call. }
+    FTicks: Integer;
+    { Its book folders, as they are named there. }
+    FFolders: TStringList;
+    { What ListFolders shows was made from. }
+    FFoldersShown: string;
+    { The ids of ListDevices' rows. }
+    FDeviceIds: TStringList;
+    { What ListDevices shows was made from. }
+    FDevicesShown: string;
+    { The folder of the server ListBrowse shows ('' = where choosing
+      starts). }
+    FBrowsePath: string;
+    { Its parent ('' = where choosing starts). }
+    FBrowseParent: string;
+    { The paths of ListBrowse's rows. }
+    FBrowsePaths: TStringList;
+    { The addresses of ListFound's rows. }
+    FFoundAddresses: TStringList;
+    { Set while the window is filled from the server's state: a click
+      event then is not the user's. }
+    FUpdating: Boolean;
+    { The name this program calls under. }
+    function ClientName: string;
+    { A line in the status bar. }
+    procedure Say(const ALine: string);
+    { What a call that did not work means for the window. }
+    procedure Failed(E: Exception);
+    { Finds the server at the address typed and looks whether this
+      program may manage it. }
+    procedure Connect;
+    { Asks the server's state with the token kept: sets FAdmin. }
+    procedure TryAdmin;
+    { Which buttons can be pressed now. }
+    procedure UpdateEnabled;
+    { The account group's text. }
+    procedure UpdateAccount;
+    { The window from /admin/status' answer. }
+    procedure ShowStatus(AStatus: TJSONObject);
+    { The server's state and the new lines of its log. }
+    procedure Poll;
+    { ListBrowse shows the server's folder APath ('' = where choosing
+      starts). }
+    procedure Browse(const APath: string);
+    { Sends FFolders as the server's folders. }
+    procedure SendFolders;
+    { Sends one setting: ABody is /admin/config's JSON. }
+    procedure SendConfig(const ABody: string);
+  public
+  end;
+
+var
+  { The window. }
+  AdminForm: TAdminForm;
+
+implementation
+
+{$R *.lfm}
+
+uses
+  DateUtils, LCLIntf, uLinkCommon, uLinkSite, uNet, uVersion;
+
+{ Bytes as a text: '12.3 GB'. }
+function SizeText(ABytes: Int64): string;
+begin
+  if ABytes < 0 then
+    Result := '?'
+  else if ABytes >= 1073741824 then
+    Result := Format('%.1f GB', [ABytes / 1073741824])
+  else
+    Result := Format('%.0f MB', [ABytes / 1048576]);
+end;
+
+{ How long ago a paired program called. }
+function IdleText(ASeconds: Int64): string;
+begin
+  if ASeconds < 0 then
+    Result := 'not since the server started'
+  else if ASeconds < 60 then
+    Result := 'now'
+  else if ASeconds < 7200 then
+    Result := Format('%d min ago', [ASeconds div 60])
+  else
+    Result := Format('%d h ago', [ASeconds div 3600]);
+end;
+
+{ TAdminForm }
+
+procedure TAdminForm.FormCreate(Sender: TObject);
+begin
+  FFolders := TStringList.Create;
+  FDeviceIds := TStringList.Create;
+  FBrowsePaths := TStringList.Create;
+  FFoundAddresses := TStringList.Create;
+  ForceDirectories(GetAppConfigDir(False));
+  FIni := TIniFile.Create(IncludeTrailingPathDelimiter(GetAppConfigDir(False)) + 'BookManagerAdmin.ini');
+  FId := CleanId(FIni.ReadString('Admin', 'Id', ''));
+  if FId = '' then
+  begin
+    FId := NewLinkId;
+    FIni.WriteString('Admin', 'Id', FId);
+  end;
+  FSiteKey := FIni.ReadString('Admin', 'SiteKey', '');
+  FClaimed := FIni.ReadBool('Admin', 'Claimed', False) and (FSiteKey <> '');
+  EditAddress.Text := FIni.ReadString('Server', 'Address', '');
+  Caption := 'BookManager Admin ' + VersionText;
+  Pages.ActivePage := TabServer;
+  PanelCode.Visible := False;
+  LabelCode.Caption := '';
+  LabelServer.Caption := 'Not connected.';
+  LabelAuth.Caption := '';
+  LabelBooks.Caption := '';
+  UpdateAccount;
+  UpdateEnabled;
+  // the server of last time
+  if Trim(EditAddress.Text) <> '' then
+    Connect;
+end;
+
+procedure TAdminForm.FormDestroy(Sender: TObject);
+begin
+  PollTimer.Enabled := False;
+  ClaimTimer.Enabled := False;
+  FreeAndNil(FClient);
+  FreeAndNil(FIni);
+  FreeAndNil(FFoundAddresses);
+  FreeAndNil(FBrowsePaths);
+  FreeAndNil(FDeviceIds);
+  FreeAndNil(FFolders);
+end;
+
+function TAdminForm.ClientName: string;
+var
+  Machine: string;
+begin
+  Machine := MachineName;
+  if Machine <> '' then
+    Result := 'BookManager Admin on ' + Machine
+  else
+    Result := 'BookManager Admin';
+end;
+
+procedure TAdminForm.Say(const ALine: string);
+begin
+  StatusBar.SimpleText := ALine;
+end;
+
+procedure TAdminForm.Failed(E: Exception);
+begin
+  if E is EAdmin then
+    case EAdmin(E).Status of
+      0:
+        Say(E.Message);
+      401:
+        begin
+          // the server does not know the token (any more)
+          FAdmin := False;
+          if FClient <> nil then
+            FClient.Token := '';
+          LabelAuth.Caption := 'The server does not know this program (any more): pair with it.';
+          UpdateEnabled;
+        end;
+      403:
+        begin
+          Say(E.Message);
+          MessageDlg(E.Message, mtWarning, [mbOK], 0);
+        end;
+    else
+      Say(E.Message);
+      MessageDlg(E.Message, mtWarning, [mbOK], 0);
+    end
+  else
+  begin
+    Say(E.Message);
+    MessageDlg(E.Message, mtWarning, [mbOK], 0);
+  end;
+end;
+
+procedure TAdminForm.UpdateEnabled;
+var
+  Connected: Boolean;
+begin
+  Connected := FClient <> nil;
+  ButtonPair.Enabled := Connected and not FAdmin;
+  ButtonUseToken.Enabled := Connected and not FAdmin;
+  EditToken.Enabled := Connected and not FAdmin;
+  ButtonActivate.Enabled := Connected and FAdmin;
+  EditActivate.Enabled := Connected and FAdmin;
+  ButtonRename.Enabled := Connected and FAdmin;
+  EditName.Enabled := Connected and FAdmin;
+  TabLibrary.Enabled := Connected and FAdmin;
+  TabDevices.Enabled := Connected and FAdmin;
+  ButtonOpenSite.Enabled := FCodeUrl <> '';
+  PollTimer.Enabled := Connected and FAdmin;
+end;
+
+procedure TAdminForm.UpdateAccount;
+begin
+  if FSiteKey = '' then
+    LabelAccount.Caption := 'This program is not in an account yet. In an account, it manages the servers ' +
+      'of that account without a token.'
+  else if FClaimed then
+    LabelAccount.Caption := 'This program is in your account.'
+  else
+    LabelAccount.Caption := 'The link site knows this program, but no account has it yet.';
+  if FClaimed then
+    ButtonJoin.Caption := 'Check again'
+  else
+    ButtonJoin.Caption := 'Join my account...';
+end;
+
+procedure TAdminForm.Connect;
+var
+  Host, Line: string;
+  Port: Integer;
+  Info: TJSONObject;
+begin
+  if not SplitAddress(EditAddress.Text, Host, Port) then
+  begin
+    Say('Type the server''s address, or press Find.');
+    Exit;
+  end;
+  PollTimer.Enabled := False;
+  FreeAndNil(FClient);
+  FAdmin := False;
+  FLogNext := 0;
+  FFails := 0;
+  FFoldersShown := '';
+  FDevicesShown := '';
+  MemoLog.Clear;
+  Info := nil;
+  Screen.Cursor := crHourGlass;
+  try
+    Say('Looking for a BookManager at ' + Host + ' ...');
+    Application.ProcessMessages;
+    Port := FindServerPort(Host, Port, ClientName, Info);
+  finally
+    Screen.Cursor := crDefault;
+  end;
+  if Port = 0 then
+  begin
+    LabelServer.Caption := 'Not connected.';
+    LabelAuth.Caption := '';
+    Say('No BookManager answered at ' + Host + '.');
+    UpdateEnabled;
+    Exit;
+  end;
+  try
+    FServerId := CleanId(JStr(Info, 'id'));
+    FServerName := JStr(Info, 'name');
+    FServerTickets := JBool(Info, 'ticket', False);
+    Line := Format('%s'#13#10'at %s:%d, version %s', [FServerName, Host, Port, JStr(Info, 'version', '?')]);
+    if not JBool(Info, 'headless', False) then
+      Line := Line + #13#10'This is a BookManager with a window of its own: it cannot be managed from here.';
+  finally
+    Info.Free;
+  end;
+  LabelServer.Caption := Line;
+  FClient := TAdminClient.Create(Host, Port, ClientName);
+  FClient.Token := FIni.ReadString('Tokens', FServerId, '');
+  FIni.WriteString('Server', 'Address', Format('%s:%d', [Host, Port]));
+  Say('Connected to ' + FServerName + '.');
+  TryAdmin;
+end;
+
+procedure TAdminForm.TryAdmin;
+var
+  Status: TJSONObject;
+begin
+  FAdmin := False;
+  if FClient = nil then
+  begin
+    UpdateEnabled;
+    Exit;
+  end;
+  if FClient.Token = '' then
+  begin
+    if FServerTickets then
+      LabelAuth.Caption := 'This program may not manage the server yet. Pair through your account, or use ' +
+        'the server''s admin token.'
+    else
+      LabelAuth.Caption := 'This program may not manage the server yet, and the server is in no account: ' +
+        'use its admin token (on the server: bookmanagerd --admin-token), then activate it below.';
+    UpdateEnabled;
+    Exit;
+  end;
+  try
+    Status := FClient.Call('GET', '/admin/status');
+    try
+      FAdmin := True;
+      LabelAuth.Caption := 'This program may manage the server.';
+      ShowStatus(Status);
+    finally
+      Status.Free;
+    end;
+  except
+    on E: EAdmin do
+      if E.Status = 403 then
+        LabelAuth.Caption := 'The server knows this program as a reader only: pair through your account, ' +
+          'or use its admin token.'
+      else
+        Failed(E);
+  end;
+  UpdateEnabled;
+  if FAdmin then
+  begin
+    Browse('');
+    Poll;
+  end;
+end;
+
+procedure TAdminForm.ShowStatus(AStatus: TJSONObject);
+var
+  List: TJSONData;
+  O: TJSONObject;
+  I, Kept: Integer;
+  Shown, KeptId, Line: string;
+  Item: TListItem;
+  Site: TJSONData;
+begin
+  FUpdating := True;
+  try
+    FServerName := JStr(AStatus, 'name', FServerName);
+    if not EditName.Focused then
+      EditName.Text := FServerName;
+    CheckCode.Checked := JBool(AStatus, 'codePairing', True);
+
+    Line := Format('%s'#13#10'at %s:%d, version %s, %s', [FServerName, FClient.Host, FClient.Port,
+      JStr(AStatus, 'version', '?'), JStr(AStatus, 'os')]);
+    Site := AStatus.Find('site', jtObject);
+    if Site <> nil then
+    begin
+      FServerTickets := JBool(TJSONObject(Site), 'tickets', False);
+      if FServerTickets then
+        Line := Line + #13#10'The server is in an account at the link site.'
+      else if JBool(TJSONObject(Site), 'registered', False) then
+        Line := Line + #13#10'The link site knows the server, but no account has it: activate it below.'
+      else
+        Line := Line + #13#10'The server is in no account yet: activate it below.';
+    end;
+    LabelServer.Caption := Line;
+
+    // the folders
+    Shown := '';
+    List := AStatus.Find('folders', jtArray);
+    if List <> nil then
+      Shown := List.AsJSON;
+    if Shown <> FFoldersShown then
+    begin
+      FFoldersShown := Shown;
+      Kept := ListFolders.ItemIndex;
+      FFolders.Clear;
+      ListFolders.Items.BeginUpdate;
+      try
+        ListFolders.Items.Clear;
+        if List <> nil then
+          for I := 0 to List.Count - 1 do
+            if List.Items[I] is TJSONObject then
+            begin
+              O := TJSONObject(List.Items[I]);
+              FFolders.Add(JStr(O, 'path'));
+              if JBool(O, 'exists', True) then
+                ListFolders.Items.Add(Format('%s   (%s free)', [JStr(O, 'path'), SizeText(JInt(O, 'free', -1))]))
+              else
+                ListFolders.Items.Add(JStr(O, 'path') + '   (NOT THERE NOW)');
+            end;
+      finally
+        ListFolders.Items.EndUpdate;
+      end;
+      if Kept < ListFolders.Items.Count then
+        ListFolders.ItemIndex := Kept;
+    end;
+    LabelBooks.Caption := Format('%d book(s), %s', [JInt(AStatus, 'books', 0), SizeText(JInt(AStatus, 'bytes', 0))]);
+
+    // who is paired
+    Shown := '';
+    List := AStatus.Find('paired', jtArray);
+    if List <> nil then
+      for I := 0 to List.Count - 1 do
+        if List.Items[I] is TJSONObject then
+        begin
+          O := TJSONObject(List.Items[I]);
+          Shown := Shown + JStr(O, 'id') + '|' + JStr(O, 'name') + '|' + JStr(O, 'role') + '|' + JStr(O, 'how') +
+            '|' + IdleText(JInt(O, 'idle', -1)) + '|' + JStr(O, 'from') + #10;
+        end;
+    if Shown <> FDevicesShown then
+    begin
+      FDevicesShown := Shown;
+      KeptId := '';
+      if (ListDevices.Selected <> nil) and (ListDevices.Selected.Index < FDeviceIds.Count) then
+        KeptId := FDeviceIds[ListDevices.Selected.Index];
+      FDeviceIds.Clear;
+      ListDevices.Items.BeginUpdate;
+      try
+        ListDevices.Items.Clear;
+        if List <> nil then
+          for I := 0 to List.Count - 1 do
+            if List.Items[I] is TJSONObject then
+            begin
+              O := TJSONObject(List.Items[I]);
+              FDeviceIds.Add(JStr(O, 'id'));
+              Item := ListDevices.Items.Add;
+              Item.Caption := JStr(O, 'name');
+              if JStr(O, 'role') = ROLE_ADMIN then
+                Item.SubItems.Add('manages')
+              else
+                Item.SubItems.Add('reads');
+              Item.SubItems.Add(JStr(O, 'how'));
+              Item.SubItems.Add(IdleText(JInt(O, 'idle', -1)));
+              Item.SubItems.Add(JStr(O, 'from'));
+              if JStr(O, 'id') = KeptId then
+                Item.Selected := True;
+            end;
+      finally
+        ListDevices.Items.EndUpdate;
+      end;
+    end;
+
+    // a reader waiting for its code
+    O := TJSONObject(AStatus.Find('pairing', jtObject));
+    if O <> nil then
+    begin
+      LabelPairing.Caption := Format('%s asks to pair. Type this code on it:   %s   (%d s left)',
+        [JStr(O, 'name', 'A reader'), JStr(O, 'code'), JInt(O, 'seconds', 0)]);
+      if not PanelCode.Visible then
+      begin
+        PanelCode.Visible := True;
+        // it is why the owner is at this window now
+        Pages.ActivePage := TabDevices;
+      end;
+    end
+    else
+      PanelCode.Visible := False;
+  finally
+    FUpdating := False;
+  end;
+end;
+
+procedure TAdminForm.Poll;
+var
+  Status, Answer: TJSONObject;
+  Lines: TJSONData;
+  I: Integer;
+begin
+  if (FClient = nil) or not FAdmin then
+    Exit;
+  try
+    Status := FClient.Call('GET', '/admin/status');
+    try
+      ShowStatus(Status);
+    finally
+      Status.Free;
+    end;
+    Answer := FClient.Call('GET', '/admin/log?from=' + IntToStr(FLogNext));
+    try
+      Lines := Answer.Find('lines', jtArray);
+      if (Lines <> nil) and (Lines.Count > 0) then
+      begin
+        MemoLog.Lines.BeginUpdate;
+        try
+          for I := 0 to Lines.Count - 1 do
+            MemoLog.Lines.Add(Lines.Items[I].AsString);
+          while MemoLog.Lines.Count > 2000 do
+            MemoLog.Lines.Delete(0);
+        finally
+          MemoLog.Lines.EndUpdate;
+        end;
+        MemoLog.SelStart := Length(MemoLog.Text);
+      end;
+      // (a server started again counts from 0)
+      FLogNext := JInt(Answer, 'next', FLogNext);
+    finally
+      Answer.Free;
+    end;
+    if FFails > 0 then
+      Say('Connected to ' + FServerName + ' again.');
+    FFails := 0;
+  except
+    on E: EAdmin do
+    begin
+      if E.Status = 0 then
+      begin
+        Inc(FFails);
+        Say(Format('%s does not answer (%s)', [FServerName, E.Message]));
+      end
+      else if (E.Status = 401) or (E.Status = 403) then
+      begin
+        FAdmin := False;
+        if E.Status = 401 then
+          FClient.Token := '';
+        LabelAuth.Caption := 'The server no longer lets this program manage it: pair again.';
+        UpdateEnabled;
+      end
+      else
+        Say(E.Message);
+    end;
+  end;
+end;
+
+procedure TAdminForm.PollTimerTimer(Sender: TObject);
+begin
+  Inc(FTicks);
+  // a server that does not answer is asked less often: each try holds
+  // the window for the timeout
+  if (FFails > 0) and (FTicks mod 5 <> 0) then
+    Exit;
+  Poll;
+end;
+
+procedure TAdminForm.Browse(const APath: string);
+var
+  Answer, O: TJSONObject;
+  Dirs: TJSONData;
+  I: Integer;
+begin
+  if (FClient = nil) or not FAdmin then
+    Exit;
+  try
+    Answer := FClient.Call('GET', '/admin/browse?path=' + UrlEncode(APath));
+    try
+      FBrowsePath := JStr(Answer, 'path');
+      FBrowseParent := JStr(Answer, 'parent');
+      FBrowsePaths.Clear;
+      ListBrowse.Items.BeginUpdate;
+      try
+        ListBrowse.Items.Clear;
+        Dirs := Answer.Find('dirs', jtArray);
+        if Dirs <> nil then
+          for I := 0 to Dirs.Count - 1 do
+            if Dirs.Items[I] is TJSONObject then
+            begin
+              O := TJSONObject(Dirs.Items[I]);
+              FBrowsePaths.Add(JStr(O, 'path'));
+              ListBrowse.Items.Add(JStr(O, 'name'));
+            end;
+      finally
+        ListBrowse.Items.EndUpdate;
+      end;
+      if FBrowsePath = '' then
+        LabelBrowse.Caption := 'On the server - double-click to open a folder:'
+      else
+        LabelBrowse.Caption := Format('%s   (%d book(s) in it, sub folders not counted)', [FBrowsePath,
+          JInt(Answer, 'books', 0)]);
+      ButtonBrowseUp.Enabled := FBrowsePath <> '';
+      ButtonAddFolder.Enabled := FBrowsePath <> '';
+    finally
+      Answer.Free;
+    end;
+  except
+    on E: EAdmin do
+      // a folder that cannot be read: the list stays where it was
+      Say(E.Message);
+  end;
+end;
+
+procedure TAdminForm.SendConfig(const ABody: string);
+var
+  Status: TJSONObject;
+begin
+  if (FClient = nil) or not FAdmin then
+    Exit;
+  try
+    Status := FClient.Call('POST', '/admin/config', ABody);
+    try
+      ShowStatus(Status);
+    finally
+      Status.Free;
+    end;
+  except
+    on E: EAdmin do
+      Failed(E);
+  end;
+end;
+
+procedure TAdminForm.SendFolders;
+var
+  O: TJSONObject;
+  A: TJSONArray;
+  I: Integer;
+begin
+  O := TJSONObject.Create;
+  try
+    A := TJSONArray.Create;
+    O.Add('folders', A);
+    for I := 0 to FFolders.Count - 1 do
+      A.Add(FFolders[I]);
+    SendConfig(O.AsJSON);
+  finally
+    O.Free;
+  end;
+end;
+
+procedure TAdminForm.ButtonConnectClick(Sender: TObject);
+begin
+  Connect;
+end;
+
+procedure TAdminForm.ButtonFindClick(Sender: TObject);
+var
+  Peers: TLinkPeers;
+  I: Integer;
+begin
+  ListFound.Items.Clear;
+  FFoundAddresses.Clear;
+  Screen.Cursor := crHourGlass;
+  try
+    Say('Listening for BookManagers ...');
+    Application.ProcessMessages;
+    // an announcement every 2 s: three seconds hear everyone once
+    Peers := ListenForPeers(3000);
+  finally
+    Screen.Cursor := crDefault;
+  end;
+  for I := 0 to High(Peers) do
+    if (Peers[I].App = APP_SERVER) and (Peers[I].Port > 0) then
+    begin
+      FFoundAddresses.Add(Format('%s:%d', [Peers[I].Host, Peers[I].Port]));
+      ListFound.Items.Add(Format('%s   -   %s:%d', [Peers[I].Name, Peers[I].Host, Peers[I].Port]));
+    end;
+  if ListFound.Items.Count = 0 then
+    Say('No BookManager was heard. Type its address (the server''s log shows it).')
+  else
+    Say(Format('%d heard: click one, then Connect.', [ListFound.Items.Count]));
+  if ListFound.Items.Count = 1 then
+  begin
+    ListFound.ItemIndex := 0;
+    EditAddress.Text := FFoundAddresses[0];
+  end;
+end;
+
+procedure TAdminForm.ListFoundClick(Sender: TObject);
+begin
+  if (ListFound.ItemIndex >= 0) and (ListFound.ItemIndex < FFoundAddresses.Count) then
+    EditAddress.Text := FFoundAddresses[ListFound.ItemIndex];
+end;
+
+procedure TAdminForm.ButtonPairClick(Sender: TObject);
+var
+  Site: TLinkSite;
+  Ticket: string;
+  Answer: TJSONObject;
+begin
+  if FClient = nil then
+    Exit;
+  if (FSiteKey = '') or not FClaimed then
+  begin
+    MessageDlg('This program is not in your account yet: press "Join my account..." below first.',
+      mtInformation, [mbOK], 0);
+    Exit;
+  end;
+  Ticket := '';
+  Screen.Cursor := crHourGlass;
+  try
+    Site := TLinkSite.Create(APP_ADMIN, FId, FSiteKey);
+    try
+      try
+        // the site's word that this program and the server are of one
+        // account, good for two minutes, once
+        Ticket := Site.Ticket(FServerId);
+      except
+        on E: ELinkSite do
+        begin
+          Screen.Cursor := crDefault;
+          if E.Status = 403 then
+            MessageDlg('The link site gave no ticket: ' + E.Message + #13#10#13#10 +
+              'The server must be in the same account as this program (on the server: ' +
+              'bookmanagerd --activate KEY, with a key made on the site).', mtWarning, [mbOK], 0)
+          else
+            MessageDlg(E.Message, mtWarning, [mbOK], 0);
+          Exit;
+        end;
+      end;
+    finally
+      Site.Free;
+    end;
+    try
+      Answer := FClient.Call('POST', '/pair/ticket?client=' + UrlEncode(FId) + '&ticket=' + UrlEncode(Ticket));
+      try
+        FClient.Token := JStr(Answer, 'token');
+        FIni.WriteString('Tokens', FServerId, FClient.Token);
+      finally
+        Answer.Free;
+      end;
+    except
+      on E: EAdmin do
+      begin
+        Screen.Cursor := crDefault;
+        MessageDlg('The server did not take the ticket: ' + E.Message, mtWarning, [mbOK], 0);
+        Exit;
+      end;
+    end;
+  finally
+    Screen.Cursor := crDefault;
+  end;
+  TryAdmin;
+end;
+
+procedure TAdminForm.ButtonUseTokenClick(Sender: TObject);
+begin
+  if (FClient = nil) or (Trim(EditToken.Text) = '') then
+    Exit;
+  FClient.Token := Trim(EditToken.Text);
+  TryAdmin;
+  if FAdmin then
+  begin
+    FIni.WriteString('Tokens', FServerId, FClient.Token);
+    EditToken.Text := '';
+  end
+  else
+  begin
+    FClient.Token := FIni.ReadString('Tokens', FServerId, '');
+    LabelAuth.Caption := 'The server did not take that token.';
+  end;
+end;
+
+procedure TAdminForm.ButtonJoinClick(Sender: TObject);
+var
+  Site: TLinkSite;
+  Code: TLinkSiteCode;
+  Others: TLinkSiteInstalls;
+begin
+  Screen.Cursor := crHourGlass;
+  Site := nil;
+  try
+    try
+      if FSiteKey = '' then
+      begin
+        // made known, once
+        Site := TLinkSite.Create(APP_ADMIN, FId, '');
+        try
+          FSiteKey := Site.Register('');
+        except
+          on E: ELinkSite do
+          begin
+            if E.Status <> 409 then
+              raise;
+            // the site knows this id and its key was lost: a new id
+            FId := NewLinkId;
+            FIni.WriteString('Admin', 'Id', FId);
+            FreeAndNil(Site);
+            Site := TLinkSite.Create(APP_ADMIN, FId, '');
+            FSiteKey := Site.Register('');
+          end;
+        end;
+        FIni.WriteString('Admin', 'SiteKey', FSiteKey);
+        FreeAndNil(Site);
+      end;
+      Site := TLinkSite.Create(APP_ADMIN, FId, FSiteKey);
+      if Site.Status(Others) then
+      begin
+        FClaimed := True;
+        FIni.WriteBool('Admin', 'Claimed', True);
+        ClaimTimer.Enabled := False;
+        FCodeUrl := '';
+        LabelCode.Caption := '';
+      end
+      else
+      begin
+        FClaimed := False;
+        FIni.WriteBool('Admin', 'Claimed', False);
+        Code := Site.AskCode;
+        FCodeUrl := Code.Url;
+        LabelCode.Caption := Format('Sign in at %s and type this code there:   %s', [Code.Site, Code.Code]);
+        FClaimUntil := IncSecond(Now, Code.ExpiresIn);
+        ClaimTimer.Interval := Code.Interval * 1000;
+        ClaimTimer.Enabled := True;
+      end;
+    except
+      on E: Exception do
+      begin
+        Screen.Cursor := crDefault;
+        MessageDlg(E.Message, mtWarning, [mbOK], 0);
+      end;
+    end;
+  finally
+    Site.Free;
+    Screen.Cursor := crDefault;
+  end;
+  UpdateAccount;
+  UpdateEnabled;
+end;
+
+procedure TAdminForm.ClaimTimerTimer(Sender: TObject);
+var
+  Site: TLinkSite;
+  Others: TLinkSiteInstalls;
+begin
+  if Now > FClaimUntil then
+  begin
+    ClaimTimer.Enabled := False;
+    FCodeUrl := '';
+    LabelCode.Caption := 'The code ran out: press "Join my account..." for a new one.';
+    UpdateEnabled;
+    Exit;
+  end;
+  Site := TLinkSite.Create(APP_ADMIN, FId, FSiteKey);
+  try
+    try
+      if Site.Status(Others) then
+      begin
+        ClaimTimer.Enabled := False;
+        FClaimed := True;
+        FIni.WriteBool('Admin', 'Claimed', True);
+        FCodeUrl := '';
+        LabelCode.Caption := '';
+        UpdateAccount;
+        UpdateEnabled;
+      end;
+    except
+      on E: Exception do
+        // asked again at the next tick
+        Say(E.Message);
+    end;
+  finally
+    Site.Free;
+  end;
+end;
+
+procedure TAdminForm.ButtonOpenSiteClick(Sender: TObject);
+const
+  PLAIN = ['A'..'Z', 'a'..'z', '0'..'9', ':', '/', '?', '&', '=', '.', '_', '-', '%', '#'];
+var
+  I: Integer;
+begin
+  // only a page of the link site itself, made of plain characters: the
+  // address came in the site's answer and goes to the system
+  if (FCodeUrl <> LINK_SITE_URL) and (Copy(FCodeUrl, 1, Length(LINK_SITE_URL) + 1) <> LINK_SITE_URL + '/') then
+    Exit;
+  if Length(FCodeUrl) > 200 then
+    Exit;
+  for I := 1 to Length(FCodeUrl) do
+    if not (FCodeUrl[I] in PLAIN) then
+      Exit;
+  OpenURL(FCodeUrl);
+end;
+
+procedure TAdminForm.ButtonActivateClick(Sender: TObject);
+var
+  Status: TJSONObject;
+begin
+  if (FClient = nil) or not FAdmin or (Trim(EditActivate.Text) = '') then
+    Exit;
+  Screen.Cursor := crHourGlass;
+  try
+    try
+      // the server asks the link site itself: allow it the site's time
+      Status := FClient.Call('POST', '/admin/site/activate?key=' + UrlEncode(Trim(EditActivate.Text)));
+      try
+        ShowStatus(Status);
+        EditActivate.Text := '';
+        Say('The server joined the account.');
+      finally
+        Status.Free;
+      end;
+    except
+      on E: EAdmin do
+      begin
+        Screen.Cursor := crDefault;
+        Failed(E);
+      end;
+    end;
+  finally
+    Screen.Cursor := crDefault;
+  end;
+end;
+
+procedure TAdminForm.ButtonRenameClick(Sender: TObject);
+var
+  O: TJSONObject;
+begin
+  if (Trim(EditName.Text) = '') or (Trim(EditName.Text) = FServerName) then
+    Exit;
+  if MessageDlg('Readers find their pairing by the server''s name: every reader paired with "' + FServerName +
+    '" will have to pair again. Rename it?', mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
+  begin
+    EditName.Text := FServerName;
+    Exit;
+  end;
+  O := TJSONObject.Create;
+  try
+    O.Add('name', Trim(EditName.Text));
+    SendConfig(O.AsJSON);
+  finally
+    O.Free;
+  end;
+end;
+
+procedure TAdminForm.ButtonRemoveFolderClick(Sender: TObject);
+begin
+  if (ListFolders.ItemIndex < 0) or (ListFolders.ItemIndex >= FFolders.Count) then
+    Exit;
+  FFolders.Delete(ListFolders.ItemIndex);
+  SendFolders;
+end;
+
+procedure TAdminForm.ButtonRescanClick(Sender: TObject);
+var
+  Status: TJSONObject;
+begin
+  if (FClient = nil) or not FAdmin then
+    Exit;
+  try
+    Status := FClient.Call('POST', '/admin/rescan');
+    try
+      ShowStatus(Status);
+    finally
+      Status.Free;
+    end;
+  except
+    on E: EAdmin do
+      Failed(E);
+  end;
+end;
+
+procedure TAdminForm.ListBrowseDblClick(Sender: TObject);
+begin
+  if (ListBrowse.ItemIndex >= 0) and (ListBrowse.ItemIndex < FBrowsePaths.Count) then
+    Browse(FBrowsePaths[ListBrowse.ItemIndex]);
+end;
+
+procedure TAdminForm.ButtonBrowseUpClick(Sender: TObject);
+begin
+  Browse(FBrowseParent);
+end;
+
+procedure TAdminForm.ButtonAddFolderClick(Sender: TObject);
+begin
+  if FBrowsePath = '' then
+    Exit;
+  if FFolders.IndexOf(FBrowsePath) < 0 then
+  begin
+    FFolders.Add(FBrowsePath);
+    SendFolders;
+  end;
+end;
+
+procedure TAdminForm.ButtonAddTypedClick(Sender: TObject);
+begin
+  if Trim(EditFolder.Text) = '' then
+    Exit;
+  if FFolders.IndexOf(Trim(EditFolder.Text)) < 0 then
+  begin
+    FFolders.Add(Trim(EditFolder.Text));
+    SendFolders;
+  end;
+  EditFolder.Text := '';
+end;
+
+procedure TAdminForm.ButtonRefuseClick(Sender: TObject);
+var
+  Status: TJSONObject;
+begin
+  if (FClient = nil) or not FAdmin then
+    Exit;
+  try
+    Status := FClient.Call('POST', '/admin/pair/refuse');
+    try
+      ShowStatus(Status);
+    finally
+      Status.Free;
+    end;
+  except
+    on E: EAdmin do
+      Failed(E);
+  end;
+end;
+
+procedure TAdminForm.ButtonUnpairClick(Sender: TObject);
+var
+  Status: TJSONObject;
+  Id, Who: string;
+begin
+  if (FClient = nil) or not FAdmin or (ListDevices.Selected = nil) or
+    (ListDevices.Selected.Index >= FDeviceIds.Count) then
+    Exit;
+  Id := FDeviceIds[ListDevices.Selected.Index];
+  Who := ListDevices.Selected.Caption;
+  if MessageDlg('End the pairing of "' + Who + '"? It will have to pair again to read books from this server.',
+    mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
+    Exit;
+  try
+    Status := FClient.Call('POST', '/admin/unpair?id=' + UrlEncode(Id));
+    try
+      ShowStatus(Status);
+    finally
+      Status.Free;
+    end;
+  except
+    on E: EAdmin do
+      Failed(E);
+  end;
+  // this program's own pairing may have been the one ended
+  if FAdmin then
+    Poll;
+end;
+
+procedure TAdminForm.CheckCodeClick(Sender: TObject);
+begin
+  if FUpdating then
+    Exit;
+  if CheckCode.Checked then
+    SendConfig('{"codePairing":true}')
+  else
+    SendConfig('{"codePairing":false}');
+end;
+
+end.

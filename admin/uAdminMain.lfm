@@ -1,0 +1,505 @@
+object AdminForm: TAdminForm
+  Left = 300
+  Height = 660
+  Top = 150
+  Width = 800
+  Caption = 'BookManager Admin'
+  ClientHeight = 660
+  ClientWidth = 800
+  Constraints.MinHeight = 660
+  Constraints.MinWidth = 800
+  DesignTimePPI = 96
+  OnCreate = FormCreate
+  OnDestroy = FormDestroy
+  Position = poScreenCenter
+  object StatusBar: TStatusBar
+    Left = 0
+    Height = 23
+    Top = 637
+    Width = 800
+    Panels = <>
+    SimplePanel = True
+  end
+  object Pages: TPageControl
+    Left = 0
+    Height = 637
+    Top = 0
+    Width = 800
+    ActivePage = TabServer
+    Align = alClient
+    TabIndex = 0
+    TabOrder = 0
+    object TabServer: TTabSheet
+      Caption = 'Server'
+      ClientHeight = 609
+      ClientWidth = 792
+      object GroupFind: TGroupBox
+        Left = 8
+        Height = 196
+        Top = 8
+        Width = 776
+        Anchors = [akTop, akLeft, akRight]
+        Caption = 'Server'
+        ClientHeight = 176
+        ClientWidth = 772
+        TabOrder = 0
+        object LabelAddress: TLabel
+          Left = 8
+          Height = 15
+          Top = 12
+          Width = 60
+          Caption = 'Address'
+          ParentColor = False
+        end
+        object EditAddress: TEdit
+          Left = 80
+          Height = 23
+          Top = 8
+          Width = 260
+          TabOrder = 0
+          TextHint = '192.168.1.20 or 192.168.1.20:47821'
+        end
+        object ButtonConnect: TButton
+          Left = 348
+          Height = 27
+          Top = 6
+          Width = 90
+          Caption = 'Connect'
+          Default = True
+          OnClick = ButtonConnectClick
+          TabOrder = 1
+        end
+        object ButtonFind: TButton
+          Left = 444
+          Height = 27
+          Top = 6
+          Width = 90
+          Caption = 'Find'
+          OnClick = ButtonFindClick
+          TabOrder = 2
+        end
+        object ListFound: TListBox
+          Left = 8
+          Height = 60
+          Top = 42
+          Width = 756
+          Anchors = [akTop, akLeft, akRight]
+          ItemHeight = 0
+          OnClick = ListFoundClick
+          TabOrder = 3
+        end
+        object LabelServer: TLabel
+          Left = 8
+          Height = 60
+          Top = 108
+          Width = 756
+          Anchors = [akTop, akLeft, akRight]
+          AutoSize = False
+          Caption = 'Not connected.'
+          ParentColor = False
+          WordWrap = True
+        end
+      end
+      object GroupAuth: TGroupBox
+        Left = 8
+        Height = 110
+        Top = 210
+        Width = 776
+        Anchors = [akTop, akLeft, akRight]
+        Caption = 'The right to manage it'
+        ClientHeight = 90
+        ClientWidth = 772
+        TabOrder = 1
+        object LabelAuth: TLabel
+          Left = 8
+          Height = 34
+          Top = 4
+          Width = 756
+          Anchors = [akTop, akLeft, akRight]
+          AutoSize = False
+          ParentColor = False
+          WordWrap = True
+        end
+        object ButtonPair: TButton
+          Left = 8
+          Height = 27
+          Top = 48
+          Width = 200
+          Caption = 'Pair through my account'
+          OnClick = ButtonPairClick
+          TabOrder = 0
+        end
+        object LabelToken: TLabel
+          Left = 228
+          Height = 15
+          Top = 54
+          Width = 110
+          Caption = 'or its admin token:'
+          ParentColor = False
+        end
+        object EditToken: TEdit
+          Left = 344
+          Height = 23
+          Top = 50
+          Width = 300
+          EchoMode = emPassword
+          PasswordChar = '*'
+          TabOrder = 1
+        end
+        object ButtonUseToken: TButton
+          Left = 652
+          Height = 27
+          Top = 48
+          Width = 100
+          Caption = 'Use token'
+          OnClick = ButtonUseTokenClick
+          TabOrder = 2
+        end
+      end
+      object GroupAccount: TGroupBox
+        Left = 8
+        Height = 150
+        Top = 326
+        Width = 776
+        Anchors = [akTop, akLeft, akRight]
+        Caption = 'Your account at link.epubunum.com'
+        ClientHeight = 130
+        ClientWidth = 772
+        TabOrder = 2
+        object LabelAccount: TLabel
+          Left = 8
+          Height = 34
+          Top = 4
+          Width = 756
+          Anchors = [akTop, akLeft, akRight]
+          AutoSize = False
+          ParentColor = False
+          WordWrap = True
+        end
+        object ButtonJoin: TButton
+          Left = 8
+          Height = 27
+          Top = 44
+          Width = 160
+          Caption = 'Join my account...'
+          OnClick = ButtonJoinClick
+          TabOrder = 0
+        end
+        object ButtonOpenSite: TButton
+          Left = 174
+          Height = 27
+          Top = 44
+          Width = 140
+          Caption = 'Open in browser'
+          Enabled = False
+          OnClick = ButtonOpenSiteClick
+          TabOrder = 1
+        end
+        object LabelCode: TLabel
+          Left = 326
+          Height = 15
+          Top = 50
+          Width = 438
+          Anchors = [akTop, akLeft, akRight]
+          AutoSize = False
+          Font.Style = [fsBold]
+          ParentColor = False
+          ParentFont = False
+        end
+        object LabelActivate: TLabel
+          Left = 8
+          Height = 15
+          Top = 94
+          Width = 330
+          Caption = 'Put the SERVER in the account - a key made on the site:'
+          ParentColor = False
+        end
+        object EditActivate: TEdit
+          Left = 344
+          Height = 23
+          Top = 90
+          Width = 200
+          TabOrder = 2
+          TextHint = 'ABCD-EFGH-JKMN'
+        end
+        object ButtonActivate: TButton
+          Left = 552
+          Height = 27
+          Top = 88
+          Width = 110
+          Caption = 'Activate'
+          OnClick = ButtonActivateClick
+          TabOrder = 3
+        end
+      end
+      object GroupName: TGroupBox
+        Left = 8
+        Height = 62
+        Top = 482
+        Width = 776
+        Anchors = [akTop, akLeft, akRight]
+        Caption = 'The name readers see'
+        ClientHeight = 42
+        ClientWidth = 772
+        TabOrder = 3
+        object EditName: TEdit
+          Left = 8
+          Height = 23
+          Top = 6
+          Width = 400
+          TabOrder = 0
+        end
+        object ButtonRename: TButton
+          Left = 416
+          Height = 27
+          Top = 4
+          Width = 100
+          Caption = 'Rename'
+          OnClick = ButtonRenameClick
+          TabOrder = 1
+        end
+      end
+    end
+    object TabLibrary: TTabSheet
+      Caption = 'Library'
+      ClientHeight = 609
+      ClientWidth = 792
+      object LabelFolders: TLabel
+        Left = 8
+        Height = 15
+        Top = 8
+        Width = 400
+        Caption = 'Folders whose books are served, with their sub folders:'
+        ParentColor = False
+      end
+      object ListFolders: TListBox
+        Left = 8
+        Height = 130
+        Top = 28
+        Width = 776
+        Anchors = [akTop, akLeft, akRight]
+        ItemHeight = 0
+        TabOrder = 0
+      end
+      object ButtonRemoveFolder: TButton
+        Left = 8
+        Height = 27
+        Top = 164
+        Width = 140
+        Caption = 'Stop serving it'
+        OnClick = ButtonRemoveFolderClick
+        TabOrder = 1
+      end
+      object ButtonRescan: TButton
+        Left = 154
+        Height = 27
+        Top = 164
+        Width = 140
+        Caption = 'Look again'
+        OnClick = ButtonRescanClick
+        TabOrder = 2
+      end
+      object LabelBooks: TLabel
+        Left = 310
+        Height = 15
+        Top = 170
+        Width = 300
+        AutoSize = False
+        ParentColor = False
+      end
+      object LabelBrowse: TLabel
+        Left = 8
+        Height = 15
+        Top = 206
+        Width = 776
+        Anchors = [akTop, akLeft, akRight]
+        AutoSize = False
+        Caption = 'On the server:'
+        ParentColor = False
+      end
+      object ListBrowse: TListBox
+        Left = 8
+        Height = 280
+        Top = 226
+        Width = 776
+        Anchors = [akTop, akLeft, akRight, akBottom]
+        ItemHeight = 0
+        OnDblClick = ListBrowseDblClick
+        TabOrder = 3
+      end
+      object ButtonBrowseUp: TButton
+        Left = 8
+        Height = 27
+        Top = 512
+        Width = 100
+        Anchors = [akLeft, akBottom]
+        Caption = 'Up'
+        Enabled = False
+        OnClick = ButtonBrowseUpClick
+        TabOrder = 4
+      end
+      object ButtonAddFolder: TButton
+        Left = 114
+        Height = 27
+        Top = 512
+        Width = 200
+        Anchors = [akLeft, akBottom]
+        Caption = 'Serve the folder shown'
+        Enabled = False
+        OnClick = ButtonAddFolderClick
+        TabOrder = 5
+      end
+      object LabelTyped: TLabel
+        Left = 8
+        Height = 15
+        Top = 556
+        Width = 190
+        Anchors = [akLeft, akBottom]
+        Caption = 'or type a folder of the server:'
+        ParentColor = False
+      end
+      object EditFolder: TEdit
+        Left = 204
+        Height = 23
+        Top = 552
+        Width = 466
+        Anchors = [akLeft, akRight, akBottom]
+        TabOrder = 6
+      end
+      object ButtonAddTyped: TButton
+        Left = 676
+        Height = 27
+        Top = 550
+        Width = 108
+        Anchors = [akRight, akBottom]
+        Caption = 'Serve it'
+        OnClick = ButtonAddTypedClick
+        TabOrder = 7
+      end
+    end
+    object TabDevices: TTabSheet
+      Caption = 'Devices'
+      ClientHeight = 609
+      ClientWidth = 792
+      object PanelCode: TPanel
+        Left = 0
+        Height = 56
+        Top = 0
+        Width = 792
+        Align = alTop
+        BevelOuter = bvNone
+        ClientHeight = 56
+        ClientWidth = 792
+        Color = clInfoBk
+        ParentColor = False
+        TabOrder = 0
+        Visible = False
+        object LabelPairing: TLabel
+          Left = 12
+          Height = 20
+          Top = 18
+          Width = 650
+          Anchors = [akTop, akLeft, akRight]
+          AutoSize = False
+          Font.Color = clInfoText
+          Font.Style = [fsBold]
+          ParentColor = False
+          ParentFont = False
+        end
+        object ButtonRefuse: TButton
+          Left = 672
+          Height = 27
+          Top = 14
+          Width = 110
+          Anchors = [akTop, akRight]
+          Caption = 'Refuse'
+          OnClick = ButtonRefuseClick
+          TabOrder = 0
+        end
+      end
+      object ListDevices: TListView
+        Left = 8
+        Height = 494
+        Top = 64
+        Width = 776
+        Anchors = [akTop, akLeft, akRight, akBottom]
+        Columns = <
+          item
+            Caption = 'Device'
+            Width = 260
+          end
+          item
+            Caption = 'May'
+            Width = 80
+          end
+          item
+            Caption = 'Paired by'
+            Width = 80
+          end
+          item
+            Caption = 'Last call'
+            Width = 180
+          end
+          item
+            Caption = 'From'
+            Width = 150
+          end>
+        HideSelection = False
+        ReadOnly = True
+        RowSelect = True
+        TabOrder = 1
+        ViewStyle = vsReport
+      end
+      object ButtonUnpair: TButton
+        Left = 8
+        Height = 27
+        Top = 568
+        Width = 140
+        Anchors = [akLeft, akBottom]
+        Caption = 'End its pairing'
+        OnClick = ButtonUnpairClick
+        TabOrder = 2
+      end
+      object CheckCode: TCheckBox
+        Left = 170
+        Height = 19
+        Top = 572
+        Width = 500
+        Anchors = [akLeft, akBottom]
+        Caption = 'Offer a 6-digit code to a reader that asks for one (the code is shown here)'
+        OnClick = CheckCodeClick
+        TabOrder = 3
+      end
+    end
+    object TabLog: TTabSheet
+      Caption = 'Log'
+      ClientHeight = 609
+      ClientWidth = 792
+      object MemoLog: TMemo
+        Left = 0
+        Height = 609
+        Top = 0
+        Width = 792
+        Align = alClient
+        ReadOnly = True
+        ScrollBars = ssAutoBoth
+        TabOrder = 0
+        WordWrap = False
+      end
+    end
+  end
+  object PollTimer: TTimer
+    Enabled = False
+    Interval = 2000
+    OnTimer = PollTimerTimer
+    Left = 704
+    Top = 8
+  end
+  object ClaimTimer: TTimer
+    Enabled = False
+    Interval = 5000
+    OnTimer = ClaimTimerTimer
+    Left = 744
+    Top = 8
+  end
+end
