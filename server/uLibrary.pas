@@ -79,7 +79,7 @@ function BrowseFolder(const AFolder: string; ADirs: TStrings; out ABooks: Intege
 implementation
 
 uses
-  DateUtils, {$ifdef windows} Windows, {$endif} {$ifdef unix} BaseUnix, {$endif} uLog;
+  DateUtils, {$ifdef windows} Windows, {$endif} {$ifdef unix} BaseUnix, Unix, {$endif} uLog;
 
 function FreeSpace(const AFolder: string): Int64;
 {$ifdef windows}

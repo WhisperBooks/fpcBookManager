@@ -171,4 +171,12 @@ this server is NOT yet seen.
   BookManager list(s) kept from before, 24 book(s)") beside this
   server's, the same files under two BookManagers.
 
-Last number used: 11
+Delivery 12: THE FIRST LINUX COMPILE (a Pi 5, Debian 13 trixie, aarch64,
+FPC 3.2.2+dfsg-46 from apt: fpc -Fu../common bookmanagerd.lpr).
+uLibrary.pas: fpStatFS is in unit Unix, not BaseUnix (TStatFS is in
+BaseUnix). Units after uLibrary (uAnnounce, uBonjour, uActivate, uReaders,
+uServer) and the .lpr have NOT met the Linux compiler yet. Trixie has
+OpenSSL 3 only: the link site from FPC 3.2.2 there is expected to fail -
+not seen yet.
+
+Last number used: 12
