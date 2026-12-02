@@ -419,27 +419,27 @@ object AdminForm: TAdminForm
       end
       object ListDevices: TListView
         Left = 8
-        Height = 494
+        Height = 296
         Top = 64
         Width = 776
         Anchors = [akTop, akLeft, akRight, akBottom]
-        Columns = <
+        Columns = <        
           item
             Caption = 'Device'
             Width = 260
-          end
+          end        
           item
             Caption = 'May'
             Width = 80
-          end
+          end        
           item
             Caption = 'Paired by'
             Width = 80
-          end
+          end        
           item
             Caption = 'Last call'
             Width = 180
-          end
+          end        
           item
             Caption = 'From'
             Width = 150
@@ -453,7 +453,7 @@ object AdminForm: TAdminForm
       object ButtonUnpair: TButton
         Left = 8
         Height = 27
-        Top = 568
+        Top = 368
         Width = 140
         Anchors = [akLeft, akBottom]
         Caption = 'End its pairing'
@@ -463,12 +463,69 @@ object AdminForm: TAdminForm
       object CheckCode: TCheckBox
         Left = 170
         Height = 19
-        Top = 572
+        Top = 372
         Width = 500
         Anchors = [akLeft, akBottom]
         Caption = 'Offer a 6-digit code to a reader that asks for one (the code is shown here)'
         OnClick = CheckCodeClick
         TabOrder = 3
+      end
+      object LabelReaders: TLabel
+        Left = 8
+        Height = 15
+        Top = 412
+        Width = 776
+        Anchors = [akLeft, akRight, akBottom]
+        AutoSize = False
+        Caption = 'Readers with their link panel open now:'
+        ParentColor = False
+      end
+      object ListReaders: TListBox
+        Left = 8
+        Height = 108
+        Top = 432
+        Width = 776
+        Anchors = [akLeft, akRight, akBottom]
+        ItemHeight = 0
+        TabOrder = 4
+      end
+      object ButtonPairReader: TButton
+        Left = 8
+        Height = 27
+        Top = 548
+        Width = 150
+        Anchors = [akLeft, akBottom]
+        Caption = 'Ask it to pair'
+        OnClick = ButtonPairReaderClick
+        TabOrder = 5
+      end
+      object LabelReaderCode: TLabel
+        Left = 176
+        Height = 15
+        Top = 554
+        Width = 130
+        Anchors = [akLeft, akBottom]
+        Caption = 'the code it shows:'
+        ParentColor = False
+      end
+      object EditReaderCode: TEdit
+        Left = 310
+        Height = 23
+        Top = 550
+        Width = 110
+        Anchors = [akLeft, akBottom]
+        MaxLength = 12
+        TabOrder = 6
+      end
+      object ButtonConfirmReader: TButton
+        Left = 428
+        Height = 27
+        Top = 548
+        Width = 110
+        Anchors = [akLeft, akBottom]
+        Caption = 'Pair'
+        OnClick = ButtonConfirmReaderClick
+        TabOrder = 7
       end
     end
     object TabLog: TTabSheet

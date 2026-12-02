@@ -131,6 +131,12 @@ type
     { Pairs the program AId (kept): its new token. A pairing of the same
       id is replaced. }
     function AddPairing(const AId, AName, ARole, AHow: string): string;
+    { Pairs the program AId with a token IT made (kept) - a reader that
+      showed its code: the link's one token works both ways. A pairing of
+      the same id is replaced. }
+    procedure SetPairing(const AId, AName, ARole, AHow, AToken: string);
+    { Whether the program AId is paired. }
+    function IsPaired(const AId: string): Boolean;
     { Ends the pairing of AId (kept): False when there was none. }
     function RemovePairing(const AId: string): Boolean;
     { The pairings without their tokens, as JSON. The caller frees it. }
@@ -187,6 +193,7 @@ function StringsArray(AList: TStringList): TStringDynArray;
 var
   I: Integer;
 begin
+  Result := nil;
   SetLength(Result, AList.Count);
   for I := 0 to AList.Count - 1 do
     Result[I] := AList[I];
@@ -660,10 +667,15 @@ begin
 end;
 
 function TSettings.AddPairing(const AId, AName, ARole, AHow: string): string;
+begin
+  Result := NewToken;
+  SetPairing(AId, AName, ARole, AHow, Result);
+end;
+
+procedure TSettings.SetPairing(const AId, AName, ARole, AHow, AToken: string);
 var
   I: Integer;
 begin
-  Result := NewToken;
   FLock.Enter;
   try
     I := IndexOfId(AId);
@@ -675,12 +687,22 @@ begin
     FPaired[I].Id := AId;
     FPaired[I].Name := AName;
     FPaired[I].Role := ARole;
-    FPaired[I].Token := Result;
+    FPaired[I].Token := AToken;
     FPaired[I].Since := FormatDateTime(STAMP, LocalTimeToUniversal(Now));
     FPaired[I].How := AHow;
     FPaired[I].Seen := 0;
     FPaired[I].From := '';
     SaveLocked;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TSettings.IsPaired(const AId: string): Boolean;
+begin
+  FLock.Enter;
+  try
+    Result := IndexOfId(AId) >= 0;
   finally
     FLock.Leave;
   end;

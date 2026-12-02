@@ -9,8 +9,10 @@
     own place in the account; the server's name.
   - Library: the folders whose books it serves, chosen by walking the
     SERVER's folders.
-  - Devices: who is paired; the 6-digit code a reader waits for (the
-    server has no screen to show it on); ending a pairing.
+  - Devices: who is paired; ending a pairing; the readers whose link
+    panel is open, asked to pair with the code THEY show typed here; and
+    the 6-digit code a reader that asks the server waits for (the server
+    has no screen to show it on).
   - Log: the server's log.
 
   Every call to the server and to the link site is made from the window's
@@ -38,11 +40,13 @@ type
     ButtonAddFolder: TButton;
     ButtonAddTyped: TButton;
     ButtonBrowseUp: TButton;
+    ButtonConfirmReader: TButton;
     ButtonConnect: TButton;
     ButtonFind: TButton;
     ButtonJoin: TButton;
     ButtonOpenSite: TButton;
     ButtonPair: TButton;
+    ButtonPairReader: TButton;
     ButtonRefuse: TButton;
     ButtonRemoveFolder: TButton;
     ButtonRename: TButton;
@@ -55,6 +59,7 @@ type
     EditAddress: TEdit;
     EditFolder: TEdit;
     EditName: TEdit;
+    EditReaderCode: TEdit;
     EditToken: TEdit;
     GroupAccount: TGroupBox;
     GroupAuth: TGroupBox;
@@ -69,6 +74,8 @@ type
     LabelCode: TLabel;
     LabelFolders: TLabel;
     LabelPairing: TLabel;
+    LabelReaderCode: TLabel;
+    LabelReaders: TLabel;
     LabelServer: TLabel;
     LabelToken: TLabel;
     LabelTyped: TLabel;
@@ -76,6 +83,7 @@ type
     ListDevices: TListView;
     ListFolders: TListBox;
     ListFound: TListBox;
+    ListReaders: TListBox;
     MemoLog: TMemo;
     Pages: TPageControl;
     PanelCode: TPanel;
@@ -89,11 +97,13 @@ type
     procedure ButtonAddFolderClick(Sender: TObject);
     procedure ButtonAddTypedClick(Sender: TObject);
     procedure ButtonBrowseUpClick(Sender: TObject);
+    procedure ButtonConfirmReaderClick(Sender: TObject);
     procedure ButtonConnectClick(Sender: TObject);
     procedure ButtonFindClick(Sender: TObject);
     procedure ButtonJoinClick(Sender: TObject);
     procedure ButtonOpenSiteClick(Sender: TObject);
     procedure ButtonPairClick(Sender: TObject);
+    procedure ButtonPairReaderClick(Sender: TObject);
     procedure ButtonRefuseClick(Sender: TObject);
     procedure ButtonRemoveFolderClick(Sender: TObject);
     procedure ButtonRenameClick(Sender: TObject);
@@ -144,6 +154,12 @@ type
     FDeviceIds: TStringList;
     { What ListDevices shows was made from. }
     FDevicesShown: string;
+    { The ids of ListReaders' rows. }
+    FReaderIds: TStringList;
+    { What ListReaders shows was made from. }
+    FReadersShown: string;
+    { The reader asked to pair last: the one a code typed is for. }
+    FAskedReader: string;
     { The folder of the server ListBrowse shows ('' = where choosing
       starts). }
     FBrowsePath: string;
@@ -196,6 +212,12 @@ implementation
 uses
   DateUtils, LCLIntf, uLinkCommon, uLinkSite, uNet, uVersion;
 
+// "Parameter not used" (5024) is off from here: an event handler has its
+// Sender whether it reads it or not.
+// BELOW the last uses clause - above it the compiler forgot the setting when it
+// went off to compile a used unit (zip 06)
+{$warn 5024 off}
+
 { Bytes as a text: '12.3 GB'. }
 function SizeText(ABytes: Int64): string;
 begin
@@ -226,6 +248,7 @@ procedure TAdminForm.FormCreate(Sender: TObject);
 begin
   FFolders := TStringList.Create;
   FDeviceIds := TStringList.Create;
+  FReaderIds := TStringList.Create;
   FBrowsePaths := TStringList.Create;
   FFoundAddresses := TStringList.Create;
   ForceDirectories(GetAppConfigDir(False));
@@ -261,6 +284,7 @@ begin
   FreeAndNil(FIni);
   FreeAndNil(FFoundAddresses);
   FreeAndNil(FBrowsePaths);
+  FreeAndNil(FReaderIds);
   FreeAndNil(FDeviceIds);
   FreeAndNil(FFolders);
 end;
@@ -294,6 +318,7 @@ begin
           if FClient <> nil then
             FClient.Token := '';
           LabelAuth.Caption := 'The server does not know this program (any more): pair with it.';
+          Say('This program may not manage the server: pair with it.');
           UpdateEnabled;
         end;
       403:
@@ -328,6 +353,9 @@ begin
   TabDevices.Enabled := Connected and FAdmin;
   ButtonOpenSite.Enabled := FCodeUrl <> '';
   PollTimer.Enabled := Connected and FAdmin;
+  // drawn again whole: a button disabled from inside the timer was left as
+  // a grey block without its caption (the owner's screenshot, zip 07)
+  Invalidate;
 end;
 
 procedure TAdminForm.UpdateAccount;
@@ -363,6 +391,8 @@ begin
   FFails := 0;
   FFoldersShown := '';
   FDevicesShown := '';
+  FReadersShown := '';
+  FAskedReader := '';
   MemoLog.Clear;
   Info := nil;
   Screen.Cursor := crHourGlass;
@@ -417,6 +447,7 @@ begin
     else
       LabelAuth.Caption := 'This program may not manage the server yet, and the server is in no account: ' +
         'use its admin token (on the server: bookmanagerd --admin-token), then activate it below.';
+    Say('Connected to ' + FServerName + '. This program may not manage it yet.');
     UpdateEnabled;
     Exit;
   end;
@@ -425,6 +456,7 @@ begin
     try
       FAdmin := True;
       LabelAuth.Caption := 'This program may manage the server.';
+      Say('Managing ' + FServerName + '.');
       ShowStatus(Status);
     finally
       Status.Free;
@@ -432,8 +464,11 @@ begin
   except
     on E: EAdmin do
       if E.Status = 403 then
+      begin
         LabelAuth.Caption := 'The server knows this program as a reader only: pair through your account, ' +
-          'or use its admin token.'
+          'or use its admin token.';
+        Say('Connected to ' + FServerName + '. This program may not manage it.');
+      end
       else
         Failed(E);
   end;
@@ -552,6 +587,48 @@ begin
       end;
     end;
 
+    // the readers whose link panel is open: those that show a code
+    Shown := '';
+    List := AStatus.Find('readers', jtArray);
+    if List <> nil then
+      Shown := List.AsJSON;
+    if not JBool(AStatus, 'hearing', True) then
+      LabelReaders.Caption := 'The server cannot hear readers (UDP port 47820 is taken): close the other ' +
+        'BookManager on its machine and start the server again.'
+    else
+      LabelReaders.Caption := 'Readers with their link panel open now - choose one, ask it, type the code it shows:';
+    if Shown <> FReadersShown then
+    begin
+      FReadersShown := Shown;
+      KeptId := '';
+      if (ListReaders.ItemIndex >= 0) and (ListReaders.ItemIndex < FReaderIds.Count) then
+        KeptId := FReaderIds[ListReaders.ItemIndex];
+      FReaderIds.Clear;
+      ListReaders.Items.BeginUpdate;
+      try
+        ListReaders.Items.Clear;
+        if List <> nil then
+          for I := 0 to List.Count - 1 do
+            if List.Items[I] is TJSONObject then
+            begin
+              O := TJSONObject(List.Items[I]);
+              FReaderIds.Add(JStr(O, 'id'));
+              if JBool(O, 'paired', False) then
+                Line := '   (paired - asking again pairs it anew)'
+              else
+                Line := '   (not paired)';
+              ListReaders.Items.Add(Format('%s   -   %s:%d%s', [JStr(O, 'name'), JStr(O, 'host'),
+                JInt(O, 'port', 0), Line]));
+            end;
+      finally
+        ListReaders.Items.EndUpdate;
+      end;
+      ListReaders.ItemIndex := FReaderIds.IndexOf(KeptId);
+      // the only one there is the one meant
+      if (ListReaders.ItemIndex < 0) and (ListReaders.Items.Count = 1) then
+        ListReaders.ItemIndex := 0;
+    end;
+
     // a reader waiting for its code
     O := TJSONObject(AStatus.Find('pairing', jtObject));
     if O <> nil then
@@ -625,6 +702,10 @@ begin
         if E.Status = 401 then
           FClient.Token := '';
         LabelAuth.Caption := 'The server no longer lets this program manage it: pair again.';
+        // (the line before was "does not answer" when the server had just
+        // been started again: it answers now, with a no)
+        Say(FServerName + ' answers, but no longer lets this program manage it.');
+        FFails := 0;
         UpdateEnabled;
       end
       else
@@ -1003,22 +1084,32 @@ end;
 procedure TAdminForm.ButtonRenameClick(Sender: TObject);
 var
   O: TJSONObject;
+  Wanted: string;
 begin
-  if (Trim(EditName.Text) = '') or (Trim(EditName.Text) = FServerName) then
+  // the name typed is taken NOW: while the question below is open the
+  // server is still asked for its state, and the box - no longer the
+  // control being typed in - is set back to the server's present name
+  // (zip 08: Rename sent the old name and nothing changed)
+  Wanted := Trim(EditName.Text);
+  if (Wanted = '') or (Wanted = FServerName) then
     Exit;
   if MessageDlg('Readers find their pairing by the server''s name: every reader paired with "' + FServerName +
-    '" will have to pair again. Rename it?', mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
+    '" will have to pair again. Rename it to "' + Wanted + '"?', mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
   begin
     EditName.Text := FServerName;
     Exit;
   end;
   O := TJSONObject.Create;
   try
-    O.Add('name', Trim(EditName.Text));
+    O.Add('name', Wanted);
     SendConfig(O.AsJSON);
   finally
     O.Free;
   end;
+  if FServerName = Wanted then
+    Say('The server is now called ' + FServerName + '.')
+  else
+    Say('The server did not take the name.');
 end;
 
 procedure TAdminForm.ButtonRemoveFolderClick(Sender: TObject);
@@ -1095,6 +1186,73 @@ begin
     finally
       Status.Free;
     end;
+  except
+    on E: EAdmin do
+      Failed(E);
+  end;
+end;
+
+procedure TAdminForm.ButtonPairReaderClick(Sender: TObject);
+var
+  Status: TJSONObject;
+  Id, Who: string;
+begin
+  if (FClient = nil) or not FAdmin then
+    Exit;
+  if (ListReaders.ItemIndex < 0) or (ListReaders.ItemIndex >= FReaderIds.Count) then
+  begin
+    Say('Open the reader''s link panel ("Get books from BookManager"), then choose it in the list.');
+    Exit;
+  end;
+  Id := FReaderIds[ListReaders.ItemIndex];
+  Who := ListReaders.Items[ListReaders.ItemIndex];
+  try
+    Status := FClient.Call('POST', '/admin/reader/pair?id=' + UrlEncode(Id));
+    try
+      ShowStatus(Status);
+    finally
+      Status.Free;
+    end;
+    FAskedReader := Id;
+    EditReaderCode.Text := '';
+    EditReaderCode.SetFocus;
+    Say('Asked ' + Copy(Who, 1, Pos('   -   ', Who + '   -   ') - 1) + '. Type the code it shows, then Pair.');
+  except
+    on E: EAdmin do
+      Failed(E);
+  end;
+end;
+
+procedure TAdminForm.ButtonConfirmReaderClick(Sender: TObject);
+var
+  Status: TJSONObject;
+  Code: string;
+begin
+  if (FClient = nil) or not FAdmin then
+    Exit;
+  // (taken now: a dialog below would let the poll run - zip 08's rule)
+  Code := Trim(EditReaderCode.Text);
+  if FAskedReader = '' then
+  begin
+    Say('Ask a reader first: choose it in the list and press "Ask it to pair".');
+    Exit;
+  end;
+  if Code = '' then
+  begin
+    Say('Type the code the reader shows.');
+    Exit;
+  end;
+  try
+    Status := FClient.Call('POST', '/admin/reader/confirm?id=' + UrlEncode(FAskedReader) + '&code=' +
+      UrlEncode(Code));
+    try
+      ShowStatus(Status);
+    finally
+      Status.Free;
+    end;
+    FAskedReader := '';
+    EditReaderCode.Text := '';
+    Say('Paired. The reader closes its panel by itself and lists the server''s books.');
   except
     on E: EAdmin do
       Failed(E);

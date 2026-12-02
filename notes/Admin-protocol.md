@@ -32,7 +32,7 @@ A token belongs to a pairing with a role:
 
 | Role | Got by | May |
 |---|---|---|
-| `reader` | the 6-digit code; a ticket of any other installation | `/books`, `/book`, `/slice`, `/space`, `/taken`, `/bye` |
+| `reader` | a reader's own code (the server asked it); the 6-digit code a reader asked the server for; a ticket of any other installation | `/books`, `/book`, `/slice`, `/space`, `/taken`, `/bye` |
 | `admin` | a ticket of a `BookManagerAdmin` installation; the settings' admin token | those, and `/admin/...` |
 
 ## Calls (all need an admin's token: `X-Link-Token`)
@@ -45,6 +45,8 @@ A token belongs to a pairing with a role:
 | `GET /admin/browse?path=P` | the server's folder P: `{"ok":true,"path","parent","books":<.epub files in it>,"dirs":[{"name","path"}]}`. P empty: where choosing starts (`/` and the home folder; on Windows the drives), `path` and `parent` empty. `parent` empty = back to the start. Hidden names (a leading dot) are left out. 404: no such folder |
 | `POST /admin/unpair?id=ID` | ends that pairing. Answer: the state; 404 no such pairing |
 | `POST /admin/pair/refuse` | the code offered is refused: the reader's confirm gets 403. Answer: the state |
+| `POST /admin/reader/pair?id=ID` | asks the reader ID (one of the state's `readers`) to pair: the server POSTs `/pair?client=<its name>&id=<its id>` to the reader, which shows its code. Answer: the state; 404 the reader is not heard now; 403 with the reader's own words; 502 it was not reached |
+| `POST /admin/reader/confirm?id=ID&code=NNNNNN` | sends the reader the code it shows (`/pair/confirm`), keeps the token the reader answers under the reader's id, role `reader`. Answer: the state; 403 with the reader's words (wrong code, refused, ask again); 404; 502 |
 | `POST /admin/site/activate?key=K` | the one-time key of the site's "Make a key": the server registers itself if it has not, and joins the account. Answer: the state; 403 with the site's words |
 | `GET /admin/log?from=N` | `{"ok":true,"lines":[...],"next":M}`: the log from line N (the last 1000 are kept); ask from M next time |
 
@@ -59,7 +61,14 @@ A token belongs to a pairing with a role:
      "paired":[{"id":"...","name":"...","role":"reader","since":"<UTC>",
                 "how":"code"|"ticket","from":"<address of its last call>",
                 "idle":<s since its last call, -1 none since the start>}],
+     "readers":[{"id":"...","name":"...","host":"<address>","port":<its HTTP port>,
+                 "paired":true}],
+     "hearing":<UDP 47820 is listened on>,
      "pairing":null | {"client":"<id>","name":"...","code":"NNNNNN","seconds":<left>}}
+
+`readers` are the readers whose link panel is open now (app `EpubReader`,
+announced on UDP 47820, heard in the last 10 s): those that show a code.
+`how` of a pairing made so is `"its code"`.
 
 No token is ever in an answer except the one a pairing call gives its
 caller. The pairing code is only in the state, and the state is only for

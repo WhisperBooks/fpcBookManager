@@ -35,12 +35,16 @@ const
   LINK_TICKET_TRIES = 5;
   { Most bytes one /book call with a length gives. }
   LINK_RANGE_MAX = 16 * 1024 * 1024;
+  { A program not heard this long is gone, s. }
+  LINK_GONE_SECONDS = 10;
   { Seconds between two announcements. }
   LINK_ANNOUNCE_SECONDS = 2;
 
   { What the server calls itself on the link and at the link site: the
     readers take only "BookManager" as a place to get books from. }
   APP_SERVER = 'BookManager';
+  { What a reader calls itself on the link. }
+  APP_READER = 'EpubReader';
   { What the admin program calls itself at the link site: a ticket of an
     installation of this name gives the right to manage the server. }
   APP_ADMIN = 'BookManagerAdmin';

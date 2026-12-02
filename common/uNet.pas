@@ -47,6 +47,29 @@ type
     function Send(const AHost: string; APort: Word; const AText: string): Boolean;
   end;
 
+  { A UDP socket that hears the link's announcements. Used by one thread. }
+  TUdpListener = class
+  private
+    { The socket (-1 = none, or the port could not be listened on). }
+    FSocket: Longint;
+  public
+    { Listens on UDP port APort of every address of the machine, beside
+      whoever else listens there. }
+    constructor Create(APort: Word);
+    { Closes it. }
+    destructor Destroy; override;
+    { Whether the port is listened on. }
+    function Listening: Boolean;
+    { Waits a quarter of a second at most for a datagram: its text and
+      the address it came from. False when none came. }
+    function Receive(out AText, AHost: string): Boolean;
+  end;
+
+{ An announcement's text taken apart (the link's protocol, section 3):
+  False when it is not one. AHost is where the datagram came from - never
+  what the text says. ABye: it is a goodbye. }
+function ParseAnnouncement(const AText, AHost: string; out APeer: TLinkPeer; out ABye: Boolean): Boolean;
+
 { The IPv4 address this machine reaches other networks from ('' = none).
   Nothing is sent to find it. }
 function PrimaryAddress: string;
@@ -72,7 +95,7 @@ uses
   not an address in digits. }
 function MakeAddr(const AHost: string; APort: Word; out AAddr: TInetSockAddr): Boolean;
 begin
-  FillChar(AAddr, SizeOf(AAddr), 0);
+  AAddr := Default(TInetSockAddr);
   AAddr.sin_family := AF_INET;
   AAddr.sin_port := htons(APort);
   AAddr.sin_addr := StrToNetAddr(AHost);
@@ -111,6 +134,105 @@ begin
   Result := fpSendTo(FSocket, @AText[1], Length(AText), 0, @Addr, SizeOf(Addr)) > 0;
 end;
 
+{ TUdpListener }
+
+constructor TUdpListener.Create(APort: Word);
+var
+  Opt: Longint;
+  Addr: TInetSockAddr;
+  {$ifdef windows}
+  Wait: LongWord;
+  {$else}
+  Wait: record
+    Seconds: PtrInt;
+    Micros: PtrInt;
+  end;
+  {$endif}
+begin
+  inherited Create;
+  FSocket := fpSocket(AF_INET, SOCK_DGRAM, 0);
+  if FSocket < 0 then
+    Exit;
+  // the admin program's Find, or another BookManager, listens here too
+  Opt := 1;
+  fpSetSockOpt(FSocket, SOL_SOCKET, SO_REUSEADDR, @Opt, SizeOf(Opt));
+  {$ifdef windows}
+  Wait := 250;
+  {$else}
+  Wait.Seconds := 0;
+  Wait.Micros := 250000;
+  {$endif}
+  fpSetSockOpt(FSocket, SOL_SOCKET, SO_RCVTIMEO, @Wait, SizeOf(Wait));
+  Addr := Default(TInetSockAddr);
+  Addr.sin_family := AF_INET;
+  Addr.sin_port := htons(APort);
+  if fpBind(FSocket, @Addr, SizeOf(Addr)) <> 0 then
+  begin
+    CloseSocket(FSocket);
+    FSocket := -1;
+  end;
+end;
+
+destructor TUdpListener.Destroy;
+begin
+  if FSocket >= 0 then
+    CloseSocket(FSocket);
+  inherited Destroy;
+end;
+
+function TUdpListener.Listening: Boolean;
+begin
+  Result := FSocket >= 0;
+end;
+
+function TUdpListener.Receive(out AText, AHost: string): Boolean;
+var
+  From: TInetSockAddr;
+  FromLen: TSockLen;
+  Buffer: array[0..2047] of Char;
+  Got: Integer;
+begin
+  Result := False;
+  AText := '';
+  AHost := '';
+  if FSocket < 0 then
+    Exit;
+  From := Default(TInetSockAddr);
+  FromLen := SizeOf(From);
+  Got := fpRecvFrom(FSocket, @Buffer[0], SizeOf(Buffer), 0, @From, @FromLen);
+  if Got <= 0 then
+    Exit;
+  SetString(AText, PChar(@Buffer[0]), Got);
+  AHost := NetAddrToStr(From.sin_addr);
+  Result := True;
+end;
+
+function ParseAnnouncement(const AText, AHost: string; out APeer: TLinkPeer; out ABye: Boolean): Boolean;
+var
+  O: TJSONObject;
+begin
+  Result := False;
+  ABye := False;
+  APeer.App := '';
+  APeer.Name := '';
+  APeer.Id := '';
+  APeer.Host := AHost;
+  APeer.Port := 0;
+  O := ParseJsonObject(AText);
+  if O = nil then
+    Exit;
+  try
+    ABye := JBool(O, 'bye', False);
+    APeer.App := JStr(O, 'app');
+    APeer.Name := JStr(O, 'name');
+    APeer.Id := CleanId(JStr(O, 'id'));
+    APeer.Port := JInt(O, 'port', 0);
+  finally
+    O.Free;
+  end;
+  Result := (APeer.Id <> '') and (APeer.App <> '') and (APeer.Port >= 0) and (APeer.Port <= 65535);
+end;
+
 function PrimaryAddress: string;
 var
   S: Longint;
@@ -128,7 +250,7 @@ begin
       Exit;
     if fpConnect(S, @Addr, SizeOf(Addr)) <> 0 then
       Exit;
-    FillChar(Local, SizeOf(Local), 0);
+    Local := Default(TInetSockAddr);
     Len := SizeOf(Local);
     if fpGetSockName(S, @Local, @Len) <> 0 then
       Exit;
@@ -167,7 +289,7 @@ begin
   if S < 0 then
     Exit;
   try
-    FillChar(Addr, SizeOf(Addr), 0);
+    Addr := Default(TInetSockAddr);
     Addr.sin_family := AF_INET;
     Addr.sin_port := htons(APort);
     // every address of the machine (0.0.0.0)
@@ -199,7 +321,7 @@ var
   Known: Boolean;
   Until_: QWord;
 begin
-  SetLength(Result, 0);
+  Result := nil;
   S := fpSocket(AF_INET, SOCK_DGRAM, 0);
   if S < 0 then
     Exit;
@@ -215,7 +337,7 @@ begin
     Wait.Micros := 250000;
     {$endif}
     fpSetSockOpt(S, SOL_SOCKET, SO_RCVTIMEO, @Wait, SizeOf(Wait));
-    FillChar(Addr, SizeOf(Addr), 0);
+    Addr := Default(TInetSockAddr);
     Addr.sin_family := AF_INET;
     Addr.sin_port := htons(LINK_DISCOVERY_PORT);
     if fpBind(S, @Addr, SizeOf(Addr)) <> 0 then
@@ -223,7 +345,7 @@ begin
     Until_ := GetTickCount64 + QWord(AMilliseconds);
     while GetTickCount64 < Until_ do
     begin
-      FillChar(From, SizeOf(From), 0);
+      From := Default(TInetSockAddr);
       FromLen := SizeOf(From);
       Got := fpRecvFrom(S, @Buffer[0], SizeOf(Buffer), 0, @From, @FromLen);
       if Got <= 0 then

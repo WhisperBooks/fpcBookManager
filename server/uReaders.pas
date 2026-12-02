@@ -1,0 +1,376 @@
+(* The readers that show a code: heard, asked to pair, and paired.
+
+  Most readers do not ask BookManager to pair - BookManager asks THEM
+  (the link's protocol, section 6): the reader's link panel is open, it
+  announces itself (UDP 47820; an iPhone, iPad or Apple TV straight to
+  the BookManagers it has found, the others to everybody), BookManager
+  POSTs /pair to the reader's own server, the reader shows a 6-digit
+  code, and BookManager sends the code back with /pair/confirm. The
+  reader makes the token, and that one token works both ways.
+
+  A server has nobody to type the code into it, so the two calls are made
+  when the admin program says so (POST /admin/reader/pair, .../confirm -
+  notes/Admin-protocol.md) and the code is typed there.
+
+  THE ID GOES WITH THE NAME (notes/Link-id-proposal.md): both calls carry
+  id=<this server's id> beside client=<its name>, so that a reader can
+  keep the token under the id, which never changes. A reader of today
+  ignores it.
+
+  The thread listens; the calls to a reader are made by whoever calls
+  PairAsk / PairConfirm (the HTTP server's threads) and BLOCK for
+  READER_TIMEOUT at most. *)
+unit uReaders;
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  Classes, SysUtils, SyncObjs, fpjson, uNet, uSettings;
+
+const
+  { How long a reader may take to be reached, and to answer, ms. }
+  READER_TIMEOUT = 5000;
+
+type
+  { A call to a reader that did not work: its own words, or what went
+    wrong on the way. }
+  EReader = class(Exception)
+  private
+    { Backing field of Status. }
+    FStatus: Integer;
+  public
+    { An error with the HTTP status the admin program is answered with
+      (404 the reader is not heard, 403 it refused, 502 it was not
+      reached). }
+    constructor Create(AStatus: Integer; const AText: string);
+    { That status. }
+    property Status: Integer read FStatus;
+  end;
+
+  { A reader heard, and when. }
+  TReaderHeard = record
+    { Who and where. }
+    Peer: TLinkPeer;
+    { When it was last heard. }
+    Seen: TDateTime;
+  end;
+
+  { The readers heard. }
+  TReaders = class(TThread)
+  private
+    { Who this server is, and who is paired. }
+    FSettings: TSettings;
+    { Guards the two below. }
+    FLock: TCriticalSection;
+    { The readers heard in the last LINK_GONE_SECONDS. }
+    FList: array of TReaderHeard;
+    { Whether the port is listened on. }
+    FListening: Boolean;
+    { A reader announced itself. }
+    procedure Heard(const APeer: TLinkPeer);
+    { A reader said goodbye. }
+    procedure Gone(const AId: string);
+    { Those not heard for LINK_GONE_SECONDS go; the lock is held. }
+    procedure Prune;
+    { POSTs to APath of APeer's own server: its answer (the caller frees
+      it). Raises EReader with the reader's words when it refuses. }
+    function Post(const APeer: TLinkPeer; const APath: string): TJSONObject;
+  protected
+    { Listens until terminated. }
+    procedure Execute; override;
+  public
+    { Starts listening for the readers of ASettings' server. }
+    constructor Create(ASettings: TSettings);
+    { Frees it (terminate and wait first). }
+    destructor Destroy; override;
+    { Whether announcements are heard (False: the port was not free to
+      listen on). }
+    function Listening: Boolean;
+    { The readers heard now: id, name, host, port, paired. The caller
+      frees it. }
+    function ListJson: TJSONArray;
+    { The reader AId, if it is heard now. }
+    function Find(const AId: string; out APeer: TLinkPeer): Boolean;
+    { Asks the reader AId to pair: it shows its code. Raises EReader. }
+    procedure PairAsk(const AId: string);
+    { Sends the reader AId the code it shows and keeps the token it
+      answers: the reader's name. Raises EReader. }
+    function PairConfirm(const AId, ACode: string): string;
+  end;
+
+implementation
+
+uses
+  DateUtils, fphttpclient, uLinkCommon, uLog;
+
+{ EReader }
+
+constructor EReader.Create(AStatus: Integer; const AText: string);
+begin
+  inherited Create(AText);
+  FStatus := AStatus;
+end;
+
+{ TReaders }
+
+constructor TReaders.Create(ASettings: TSettings);
+begin
+  FSettings := ASettings;
+  FLock := TCriticalSection.Create;
+  inherited Create(False);
+end;
+
+destructor TReaders.Destroy;
+begin
+  inherited Destroy;
+  FLock.Free;
+end;
+
+function TReaders.Listening: Boolean;
+begin
+  FLock.Enter;
+  try
+    Result := FListening;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TReaders.Execute;
+var
+  Listener: TUdpListener;
+  Text, Host: string;
+  Peer: TLinkPeer;
+  Bye: Boolean;
+begin
+  Listener := TUdpListener.Create(LINK_DISCOVERY_PORT);
+  try
+    FLock.Enter;
+    try
+      FListening := Listener.Listening;
+    finally
+      FLock.Leave;
+    end;
+    if not Listener.Listening then
+    begin
+      Log('readers: UDP port %d could not be listened on - a reader that shows a code cannot be paired',
+        [LINK_DISCOVERY_PORT]);
+      Exit;
+    end;
+    while not Terminated do
+    begin
+      if not Listener.Receive(Text, Host) then
+        Continue;
+      if not ParseAnnouncement(Text, Host, Peer, Bye) then
+        Continue;
+      // readers only - and never this server's own announcement
+      if (Peer.App <> APP_READER) or (Peer.Id = FSettings.Id) then
+        Continue;
+      if Bye or (Peer.Port = 0) then
+        Gone(Peer.Id)
+      else
+        Heard(Peer);
+    end;
+  finally
+    Listener.Free;
+  end;
+end;
+
+procedure TReaders.Heard(const APeer: TLinkPeer);
+var
+  I: Integer;
+  Known: Boolean;
+begin
+  Known := False;
+  FLock.Enter;
+  try
+    Prune;
+    for I := 0 to High(FList) do
+      if FList[I].Peer.Id = APeer.Id then
+      begin
+        FList[I].Peer := APeer;
+        FList[I].Seen := Now;
+        Known := True;
+        Break;
+      end;
+    if not Known then
+    begin
+      SetLength(FList, Length(FList) + 1);
+      FList[High(FList)].Peer := APeer;
+      FList[High(FList)].Seen := Now;
+    end;
+  finally
+    FLock.Leave;
+  end;
+  if not Known then
+    Log('readers: "%s" has its link panel open at %s:%d', [APeer.Name, APeer.Host, APeer.Port]);
+end;
+
+procedure TReaders.Gone(const AId: string);
+var
+  I, K: Integer;
+begin
+  FLock.Enter;
+  try
+    for I := High(FList) downto 0 do
+      if FList[I].Peer.Id = AId then
+      begin
+        for K := I to High(FList) - 1 do
+          FList[K] := FList[K + 1];
+        SetLength(FList, Length(FList) - 1);
+      end;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TReaders.Prune;
+var
+  I, K: Integer;
+begin
+  for I := High(FList) downto 0 do
+    if SecondsBetween(Now, FList[I].Seen) > LINK_GONE_SECONDS then
+    begin
+      for K := I to High(FList) - 1 do
+        FList[K] := FList[K + 1];
+      SetLength(FList, Length(FList) - 1);
+    end;
+end;
+
+function TReaders.ListJson: TJSONArray;
+var
+  I: Integer;
+  O: TJSONObject;
+begin
+  Result := TJSONArray.Create;
+  FLock.Enter;
+  try
+    Prune;
+    for I := 0 to High(FList) do
+    begin
+      O := TJSONObject.Create;
+      O.Add('id', FList[I].Peer.Id);
+      O.Add('name', FList[I].Peer.Name);
+      O.Add('host', FList[I].Peer.Host);
+      O.Add('port', FList[I].Peer.Port);
+      O.Add('paired', FSettings.IsPaired(FList[I].Peer.Id));
+      Result.Add(O);
+    end;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TReaders.Find(const AId: string; out APeer: TLinkPeer): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  APeer.App := '';
+  APeer.Name := '';
+  APeer.Id := '';
+  APeer.Host := '';
+  APeer.Port := 0;
+  FLock.Enter;
+  try
+    Prune;
+    for I := 0 to High(FList) do
+      if FList[I].Peer.Id = AId then
+      begin
+        APeer := FList[I].Peer;
+        Exit(True);
+      end;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TReaders.Post(const APeer: TLinkPeer; const APath: string): TJSONObject;
+var
+  Http: TFPHTTPClient;
+  Answer: TStringStream;
+  Text, Why: string;
+  HttpStatus: Integer;
+begin
+  Result := nil;
+  HttpStatus := 0;
+  Text := '';
+  Http := TFPHTTPClient.Create(nil);
+  Answer := TStringStream.Create('');
+  try
+    try
+      Http.ConnectTimeout := READER_TIMEOUT;
+      Http.IOTimeout := READER_TIMEOUT;
+      // who calls, as BookManager says it
+      Http.AddHeader('X-Link-Client', UrlEncode(FSettings.Name));
+      // every status is an answer here: the reader's reason is in its JSON
+      Http.HTTPMethod('POST', Format('http://%s:%d%s', [APeer.Host, APeer.Port, APath]), Answer, []);
+      HttpStatus := Http.ResponseStatusCode;
+      Text := Answer.DataString;
+    except
+      on E: Exception do
+        raise EReader.Create(502, Format('"%s" was not reached at %s:%d: %s', [APeer.Name, APeer.Host,
+          APeer.Port, E.Message]));
+    end;
+  finally
+    Http.Free;
+    Answer.Free;
+  end;
+  Result := ParseJsonObject(Text);
+  if Result = nil then
+    raise EReader.Create(502, Format('"%s" answered %d', [APeer.Name, HttpStatus]));
+  if (HttpStatus <> 200) or not JBool(Result, 'ok', True) then
+  begin
+    Why := JStr(Result, 'error');
+    if Why = '' then
+      Why := Format('"%s" answered %d', [APeer.Name, HttpStatus]);
+    FreeAndNil(Result);
+    // the reader's own words (wrong code, refused, ask again in N s)
+    raise EReader.Create(403, Why);
+  end;
+end;
+
+procedure TReaders.PairAsk(const AId: string);
+var
+  Peer: TLinkPeer;
+begin
+  if not Find(AId, Peer) then
+    raise EReader.Create(404, 'that reader is not heard now: open its link panel');
+  // client = the name, as every BookManager sends it; id = what a reader
+  // should keep the token under
+  Post(Peer, '/pair?client=' + UrlEncode(FSettings.Name) + '&id=' + UrlEncode(FSettings.Id)).Free;
+end;
+
+function TReaders.PairConfirm(const AId, ACode: string): string;
+var
+  Peer: TLinkPeer;
+  Answer: TJSONObject;
+  Code, Token: string;
+  I: Integer;
+begin
+  if not Find(AId, Peer) then
+    raise EReader.Create(404, 'that reader is not heard now: open its link panel');
+  // a code is digits: nothing else is sent on to a reader
+  Code := Trim(ACode);
+  if (Code = '') or (Length(Code) > 12) then
+    raise EReader.Create(403, 'type the code the reader shows');
+  for I := 1 to Length(Code) do
+    if not (Code[I] in ['0'..'9']) then
+      raise EReader.Create(403, 'type the code the reader shows');
+  Answer := Post(Peer, '/pair/confirm?client=' + UrlEncode(FSettings.Name) + '&id=' + UrlEncode(FSettings.Id) +
+    '&code=' + Code);
+  try
+    Token := Trim(JStr(Answer, 'token'));
+  finally
+    Answer.Free;
+  end;
+  if (Token = '') or (Length(Token) > 128) then
+    raise EReader.Create(502, Format('no token in the answer of "%s"', [Peer.Name]));
+  // the reader made the token; it reads books and nothing else
+  FSettings.SetPairing(Peer.Id, Peer.Name, ROLE_READER, 'its code', Token);
+  Result := Peer.Name;
+end;
+
+end.

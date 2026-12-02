@@ -16,6 +16,8 @@
     of the same account, or the settings' admin token.
 
   PAIRING WITHOUT A SCREEN
+  - a reader that shows a code (most of them): uReaders - the server asks
+    it, the code is typed into the admin program;
   - by a ticket of the link site (/pair/ticket), when an account has the
     server;
   - by the 6-digit code (/pair, /pair/confirm - a reader that asks the
@@ -28,7 +30,7 @@ unit uServer;
 interface
 
 uses
-  Classes, SysUtils, SyncObjs, fphttpserver, httpdefs, fpjson, uSettings, uLibrary;
+  Classes, SysUtils, SyncObjs, fphttpserver, httpdefs, fpjson, uSettings, uLibrary, uReaders;
 
 type
   { What a request is, read once. }
@@ -62,6 +64,8 @@ type
     FSettings: TSettings;
     { The books. }
     FLibrary: TLibrary;
+    { The readers that show a code. }
+    FReaders: TReaders;
     { fphttpserver's server. }
     FHttp: TFPHTTPServer;
     { The thread it accepts in. }
@@ -123,8 +127,9 @@ type
     { GET /admin/browse. }
     procedure DoBrowse(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
   public
-    { A server for ASettings' identity and ALibrary's books; not started. }
-    constructor Create(ASettings: TSettings; ALibrary: TLibrary);
+    { A server for ASettings' identity, ALibrary's books and AReaders'
+      pairings; not started. }
+    constructor Create(ASettings: TSettings; ALibrary: TLibrary; AReaders: TReaders);
     { Frees what is the server's own; the HTTP server is left to the
       process's end (fphttpserver's accept does not come back by itself). }
     destructor Destroy; override;
@@ -141,6 +146,12 @@ implementation
 
 uses
   DateUtils, Math, Types, httpprotocol, uLinkCommon, uLinkSite, uNet, uLog, uVersion, uActivate;
+
+// "Parameter not used" (5024) is off from here: fphttpserver's events and
+// TStream's methods have their parameters whether they are read or not.
+// BELOW the last uses clause - above it the compiler forgot the setting when it
+// went off to compile a used unit (zip 06)
+{$warn 5024 off}
 
 type
   { Bytes AStart .. AStart + ALength - 1 of a file as a stream of its
@@ -334,11 +345,12 @@ end;
 
 { TBookServer }
 
-constructor TBookServer.Create(ASettings: TSettings; ALibrary: TLibrary);
+constructor TBookServer.Create(ASettings: TSettings; ALibrary: TLibrary; AReaders: TReaders);
 begin
   inherited Create;
   FSettings := ASettings;
   FLibrary := ALibrary;
+  FReaders := AReaders;
   FLock := TCriticalSection.Create;
 end;
 
@@ -860,6 +872,9 @@ begin
     Result.Add('books', Count);
     Result.Add('bytes', Bytes);
     Result.Add('paired', FSettings.PairedJson);
+    // the readers whose link panel is open now: those that show a code
+    Result.Add('readers', FReaders.ListJson);
+    Result.Add('hearing', FReaders.Listening);
     // the code a reader waits for: shown by the admin program, typed on
     // the reader
     P := nil;
@@ -1086,6 +1101,37 @@ begin
       FLock.Leave;
     end;
     Log('admin: %s refused the pairing asked for', [ACall.Who.Name]);
+    SendJson(AResponse, StatusJson);
+  end
+  else if ACall.Doc = '/admin/reader/pair' then
+  begin
+    // the reader shows its code; the admin program asks for it
+    try
+      FReaders.PairAsk(CleanId(QueryValue(ACall.Query, 'id')));
+    except
+      on E: EReader do
+      begin
+        SendError(AResponse, E.Status, E.Message);
+        Exit;
+      end;
+    end;
+    Log('admin: %s asked a reader to pair', [ACall.Who.Name]);
+    SendJson(AResponse, StatusJson);
+  end
+  else if ACall.Doc = '/admin/reader/confirm' then
+  begin
+    // (never the code in the log)
+    try
+      S := FReaders.PairConfirm(CleanId(QueryValue(ACall.Query, 'id')), QueryValue(ACall.Query, 'code'));
+    except
+      on E: EReader do
+      begin
+        Log('pairing: a reader refused: %s', [E.Message]);
+        SendError(AResponse, E.Status, E.Message);
+        Exit;
+      end;
+    end;
+    Log('pairing: %s paired by its own code', [S]);
     SendJson(AResponse, StatusJson);
   end
   else if ACall.Doc = '/admin/site/activate' then

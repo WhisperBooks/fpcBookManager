@@ -43,9 +43,99 @@ notes/Admin-protocol.md.
   tracked files.
 - VERSIONS: every delivery sets VERSION_BUILD in common/uVersion.pas.
 
+## Deliveries
+
+The repository is WhisperBooks/fpcBookManager. Zips are
+fpcBookManager-NN-topic.zip: only the files changed since the one before,
+paths from the repository's root. Never commit or push.
+
+- The owner builds on Windows with Free Pascal 3.2.2 from fpcupdeluxe, in
+  PowerShell: `fpc '-Fu..\common' bookmanagerd.lpr` in server/ (quoted -
+  PowerShell splits an argument that begins with a dash at its first dot).
+- The Windows unit has records and functions named as classes and
+  functions of other units (TCriticalSection, FindClose, DeleteFile ...):
+  in a unit that uses it, write those qualified (SyncObjs.TCriticalSection,
+  SysUtils.FindClose) - zip 02.
+- A function's dynamic array result starts as `Result := nil` (FPC warns
+  on SetLength of a result not yet set).
+
 ## Where things stand
 
 Delivery 1 (2026-12-02): everything, never compiled. README "Not built
 yet" and "Not yet known" are the list of what is open.
+Delivery 2: the first build's error (uLibrary, TCriticalSection) and its
+three warnings; common/ compiled, server/ as far as uLibrary. uServer,
+uAnnounce, uActivate, the program and all of admin/ not compiled yet.
 
-Last number used: 1
+Delivery 3: THE SERVER COMPILES (the owner, Lazarus IDE, FPC 3.2.2 Win64,
+12 hints - cleared here; not run yet). The owner builds in the IDE from
+now on. Hints of his compile are cleared in the next zip: an unused
+parameter that must stay - see delivery 5; a record is set with
+Default(T), a dynamic array with nil, not FillChar / SetLength(X, 0).
+admin/ and the unix branches not compiled yet.
+
+Delivery 4: THE ADMIN PROGRAM COMPILES AND LINKS (the owner, clean build
+in the IDE; 22 hints, all "Sender not used"). Its {%H-} markers were
+wrong - delivery 5. Neither program has been run. The .lpi files are the
+owner's once the IDE has saved them: pull before changing one, and say so.
+Delivery 5: {%H-} ONLY HIDES A HINT IN THE IDE'S WINDOW - the compiler
+still writes it, and the owner sends the compiler's own messages ("Copy
+all original messages"). Never use it. A unit whose signatures are given
+from outside (a form's event handlers, fphttpserver's events, TStream
+overrides, system callbacks) has {$warn 5024 off} under its {$mode} line,
+with why: uAdminMain, uServer, bookmanagerd.lpr. Only the last compile in
+a pasted log is ours - everything before "Compiling BookManagerAdmin.lpr"
+is Lazarus building its own packages.
+
+Delivery 6: delivery 5's {$warn 5024 off} did NOT work under the {$mode}
+line of uAdminMain (the same 22 hints, three lines lower). Taken to be:
+the compiler compiled uAdminClient and common/ from inside uAdminMain's
+uses clause and came back without the setting. Moved BELOW the
+implementation's uses clause (the program: below its uses clause) in all
+three. A GUESS until the owner's log shows it - if the hints are still
+there, the next step is the project's own option (-vm5024 in the .lpi,
+the owner's file) and not a fourth directive.
+
+Delivery 7: delivery 6's placement of {$warn 5024 off} is CONFIRMED (the
+owner's clean build of the admin program: no hint in our units). FIRST
+RUNS, Windows, the owner: the server lists 24 books (18.3 GB) and
+listens; Find hears it; the admin token; folders and free space; the
+server's folders walked; Activate from the admin program (HTTPS to the
+link site works from FPC 3.2.2 on his machine); Join my account (the code,
+the site's "Yes, add it"); Pair through my account - the server logged
+"paired by a ticket of the link site as admin". NOT YET: any reader.
+Fixed here: the status bar kept "does not answer" after the server came
+back and refused the token; buttons disabled from the timer lost their
+captions (Invalidate in UpdateEnabled - a guess).
+- Under the IDE's debugger ESocketError, EAdmin and ELinkSite stop the
+  program though it handles them: "Ignore this exception type".
+- The owner's server .exe was still build 3 through all of this: say which
+  build a log is from before reading a fault into it.
+
+Delivery 8: Rename did nothing (the owner, 14:24). The confirmation box
+was open while the 2 s poll ran, and the poll put the server's present
+name back into the edit box; the handler then read the box. RULE: a
+handler reads what the user typed into locals BEFORE it opens a dialog -
+the poll goes on underneath every modal box.
+- THE APPLE TV DOES NOT PAIR ITSELF (I said it did - wrong): only the Vega
+  reader does (the protocol's 6a). The Apple TV, iPad, phones, Android TV
+  and the desktop reader show a code that BookManager types. So this
+  server pairs none of them yet: it must hear a reader's announcement
+  (UDP 47820), POST /pair and /pair/confirm to it, the code typed into
+  the admin program. Offered as the next delivery; the owner renamed the
+  server first (the TV keeps its token under BookManager's NAME).
+
+Delivery 9: THE SERVER ASKS A READER TO PAIR (server/uReaders.pas, new):
+it listens on UDP 47820 for app EpubReader, /admin/status lists them
+("readers"), POST /admin/reader/pair and .../confirm make the reader's
+/pair and /pair/confirm; the token the READER makes is kept under the
+reader's id (TSettings.SetPairing). Both calls carry &id=<server id>:
+notes/Link-id-proposal.md is the change proposed to epubunum's protocol
+(a reader keeps the token under the id, looks up id first, name second) -
+the owner: "That sounds better at least". The admin program's Devices tab
+has the readers list, Ask it to pair, the code box, Pair. NOT COMPILED,
+and it has met no reader. server/bookmanagerd.lpi is NOT in the zip (the
+owner's file): uReaders.pas is found by the uses clause; the IDE lists it
+in the project only once he adds it.
+
+Last number used: 9

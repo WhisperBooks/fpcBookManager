@@ -116,7 +116,7 @@ var
   Home: string;
 {$endif}
 begin
-  SetLength(Result, 0);
+  Result := nil;
   {$ifdef windows}
   Mask := GetLogicalDrives;
   for I := 0 to 25 do
@@ -187,8 +187,9 @@ end;
 constructor TLibrary.Create;
 begin
   inherited Create;
-  FLock := TCriticalSection.Create;
-  FScanLock := TCriticalSection.Create;
+  // (the Windows unit has a TCriticalSection record of its own)
+  FLock := SyncObjs.TCriticalSection.Create;
+  FScanLock := SyncObjs.TCriticalSection.Create;
 end;
 
 destructor TLibrary.Destroy;

@@ -322,7 +322,7 @@ var
   List: TJSONData;
   I: Integer;
 begin
-  SetLength(AOthers, 0);
+  AOthers := nil;
   Answer := Post('/api/status.php', Signed);
   try
     Result := JBool(Answer, 'claimed', False);

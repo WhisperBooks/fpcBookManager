@@ -22,7 +22,13 @@ uses
   {$ifdef unix} cthreads, BaseUnix, {$endif}
   {$ifdef windows} Windows, {$endif}
   Classes, SysUtils, Types,
-  uVersion, uLinkCommon, uLinkSite, uNet, uLog, uSettings, uLibrary, uAnnounce, uActivate, uServer;
+  uVersion, uLinkCommon, uLinkSite, uNet, uLog, uSettings, uLibrary, uAnnounce, uActivate, uReaders, uServer;
+
+// "Parameter not used" (5024) is off from here: the system's signal and
+// console handlers have their parameter whether it is read or not.
+// BELOW the last uses clause - above it the compiler forgot the setting when it
+// went off to compile a used unit (zip 06)
+{$warn 5024 off}
 
 var
   { Set by Ctrl+C or a signal: the server ends. }
@@ -135,7 +141,7 @@ begin
   if Length(Full) > 3 then
     Full := ExcludeTrailingPathDelimiter(Full);
   Old := ASettings.Folders;
-  SetLength(New_, 0);
+  New_ := nil;
   for I := 0 to High(Old) do
     if Old[I] <> Full then
     begin
@@ -160,6 +166,7 @@ end;
 procedure Serve(ASettings: TSettings);
 var
   Books: TLibrary;
+  Readers: TReaders;
   Server: TBookServer;
   Announcer: TAnnouncer;
   Port, Count: Integer;
@@ -179,7 +186,8 @@ begin
       Log('library: %s is not there now', [List[I]]);
   Books.Totals(Count, Bytes);
   Log('library: %d book(s), %.1f GB', [Count, Bytes / 1073741824]);
-  Server := TBookServer.Create(ASettings, Books);
+  Readers := TReaders.Create(ASettings);
+  Server := TBookServer.Create(ASettings, Books, Readers);
   Port := Server.Start;
   Log('link: "%s" (%s) at %s:%d', [ASettings.Name, ASettings.Id, PrimaryAddress, Port]);
   if ASettings.AdminToken <> '' then
@@ -202,6 +210,8 @@ begin
   Announcer.WaitFor;
   Announcer.SayBye;
   Announcer.Free;
+  Readers.Terminate;
+  Readers.WaitFor;
   // fphttpserver's accept does not come back by itself: the process ends
   // with it listening
 end;

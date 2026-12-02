@@ -1,4 +1,4 @@
-# BookManager, headless
+# fpcBookManager - BookManager, headless
 
 A BookManager without a window, for a machine nobody sits at - a Raspberry
 Pi, a home server, a PC in a cupboard - and a small Lazarus program to
@@ -17,8 +17,11 @@ announced every 2 s, answers `/info`, pairs, lists its books (`/books`) and
 serves them whole, by blocks (`/book`) and their audio by ranges
 (`/slice`). Serving books is all it does so far.
 
-**Nothing here has been compiled yet** - it was written where there is no
-Free Pascal. Expect the first build to find slips; see "Not yet known".
+**Both programs build and run on Windows (Free Pascal 3.2.2, Lazarus,
+Win64), and the whole way in through the link site has been walked once
+there** (2026-12-02: the admin token, Activate from the admin program, Join
+my account, Pair through my account). **No reader has read a book from it
+yet.** See "Not yet known".
 
 ## How it authenticates
 
@@ -53,20 +56,34 @@ Two more ways in, for what the site does not cover yet:
   the reader. A pairing made this way reads books and nothing else. It can
   be turned off there.
 
-Today's Delphi readers pair the other way round (BookManager asks the
-reader and the code is typed into BookManager) and do not use tickets yet:
-see "Not built yet".
+**Most readers show a code themselves** (the Apple TV, iPhone, iPad,
+Android phones and TVs, the desktop reader): open the reader's link panel
+("Get books from BookManager"; an Apple device needs the server's address
+typed there - the server does no Bonjour on Windows), and the reader
+appears on the admin program's Devices tab. **Ask it to pair**, type the
+code it shows, **Pair**. The server sends its id with its name
+(`notes/Link-id-proposal.md`), for readers that will keep the pairing under
+the id.
 
 ## Building
 
 Free Pascal 3.2 or later; Lazarus for the admin program. No package beyond
 those that come with them.
 
+Open `server\bookmanagerd.lpi` or `admin\BookManagerAdmin.lpi` in Lazarus
+and Run > Build; the path to `common` is in each project. From a command
+line:
+
     cd server
-    fpc -Fu../common bookmanagerd.lpr          (or: lazbuild bookmanagerd.lpi)
+    fpc '-Fu..\common' bookmanagerd.lpr
 
     cd admin
-    lazbuild BookManagerAdmin.lpi              (or open it in Lazarus)
+    lazbuild BookManagerAdmin.lpi
+
+The quotes are for PowerShell, which splits an argument that begins with a
+dash at its first dot. With fpcupdeluxe, lazbuild is in its `lazarus`
+folder and wants its configuration named:
+`<fpcupdeluxe>\lazarus\lazbuild.exe --pcp=<fpcupdeluxe>\config_lazarus BookManagerAdmin.lpi`.
 
 **OpenSSL** is needed for the calls to the link site only (activation,
 tickets) - books are served without it:
@@ -122,12 +139,6 @@ are in `BookManagerAdmin.ini` in the user's configuration folder.
 
 ## Not built yet
 
-- **Pairing with today's Delphi readers** (phones, tablets, Android TV,
-  the desktop reader): they show the code and BookManager types it. The
-  server would hear the reader's announcement, ask it to pair, and the
-  admin program would take the code. Until then those readers reach this
-  server only when they learn to hand over a ticket (`TLinkClient.PairTicket`
-  is there in epubunum, used by BookManager for EpubBuilder).
 - Bonjour from the server itself (Windows; on Linux the Avahi file above).
 - Sending books to a device (offers, uploads), fetching from EpubBuilder,
   covers, an index sent ahead - everything of BookManager that is not
@@ -136,16 +147,21 @@ are in `BookManagerAdmin.ini` in the user's configuration folder.
 - Subnet broadcasts beyond the one network the machine's main address is
   on (a /24 is assumed); announcements to named hosts (addresses only).
 
-## Not yet known (nothing was built or run)
+## Not yet known
 
-- Whether it compiles. The units use only what Free Pascal 3.2.2 has, from
-  memory of its sources.
+- Whether either builds for Linux (the unix branches have not met a
+  compiler).
 - `fphttpserver` under a player's range requests (many short connections,
   hung up half way), and with a 500 MB book sent whole.
 - A request's body is read whole by `fphttpserver` before the server sees
   it: nothing limits a body sent by someone on the network.
-- The admin program's layout was written by hand, never seen.
-- The link site's answers were read from its PHP, not tried.
+- A reader: pairing (either way round), the list of books, a book
+  streamed. Nothing but the admin program has called it. The pairing of a
+  reader that shows a code (`server/uReaders.pas`) was written from the
+  protocol note and the Delphi client, and has met no reader.
+- Two BookManagers on one computer: an Apple device announces itself
+  straight to the address, and Windows hands such a packet to one listener
+  on UDP 47820 only.
 
 ## Privacy
 
