@@ -90,10 +90,9 @@ tickets) - books are served without it:
 
 - Windows: the OpenSSL DLLs beside the programs. Free Pascal 3.2.2 loads
   OpenSSL 1.1 (`libssl-1_1-x64.dll`, `libcrypto-1_1-x64.dll`).
-- Linux / Raspberry Pi OS: the system's. Free Pascal 3.2.2 was made for
-  OpenSSL 1.1 and current systems have OpenSSL 3: whether 3.2.2 loads it
-  is NOT KNOWN here - a newer Free Pascal may be needed for the link site
-  on a Pi.
+- Linux / Raspberry Pi OS: the system's, OpenSSL 3 (`libssl.so.3`)
+  included. Free Pascal 3.2.2 does not look for that name by itself; the
+  programs add it. Seen working on a Pi 5 with Debian 13 and OpenSSL 3.5.
 
 ## Running the server
 

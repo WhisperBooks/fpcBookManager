@@ -193,4 +193,43 @@ for - if 47822 comes again, ask for it before another guess.
 - The Avahi file holds the port and the name as they were when it was
   printed: after a rename or a --port it is printed again.
 
-Last number used: 13
+Delivery 14: the admin program's Server tab was misleading (the owner,
+16:05, a screenshot of the Pi's server with no account): the box "Your
+account at link.epubunum.com" said "This program is in your account."
+with the SERVER's Activate row inside the same box. Now two boxes: "THIS
+PROGRAM and your account ..." (Join, the code) and "THE SERVER and your
+account" (its own state in words; the key box and Activate only while the
+server is in no account). I took that to be what he meant - he did not
+say. The key box's hint was ABCD-EFGH-JKMN, which read as a key typed in:
+now "the key, as XXXX-XXXX-XXXX". NOT COMPILED; the .lfm was edited by
+hand (a new TGroupBox, GroupServerAccount).
+- Delivery 13 on the Pi: 47821 at a start minutes after the stop - the
+  quick stop-and-start that proves PortFree is not seen yet.
+
+Delivery 15: THE PI IS DONE BUT FOR THIS. On the Pi (build 13) the Apple
+TV found the server through the Avahi file, paired by its code, listed,
+opened and PLAYED a book (/slice of 511 MB, from the word it was left
+at) - serving is proven on Linux. The TV's log also proved delivery 13's
+fault: "gave no address in 5 s" for the four minutes the server sat on
+47822 under an Avahi file saying 47821.
+- OpenSSL: Activate on the Pi gave "Could not initialize OpenSSL
+  library". FPC 3.2.2's openssl.pas tries libssl.so, .so.1.1 and older
+  (var DLLVersions, 19 names), never .so.3. After `apt install
+  libssl-dev` (which brings plain libssl.so) the server logged "link
+  site: joined the account": FPC 3.2.2 WORKS with OpenSSL 3.5 once it is
+  loaded. uLinkSite.pas now puts '.3' in the list's last place at start
+  (Unix only), so no development package is needed - NOT COMPILED, and
+  on his Pi libssl.so is there now, so only a machine without libssl-dev
+  proves it.
+- The Pi has two addresses (.128 the server reports, .130 Avahi gave the
+  TV): Ethernet and Wi-Fi, probably. It works.
+- Still open on the Pi: the systemd service; Bonjour from the server
+  itself in place of the Avahi file.
+
+Delivery 16: notes/quirks-pi5.md (the owner asked): the Pi 5 from the
+build to the Apple TV playing, each fault of 2026-12-02 and its cure,
+"seen" or "not seen" said of each. No code but the build number. Keep it
+up when the Pi shows something new (the service, build 15 without
+libssl-dev, the quick stop-and-start).
+
+Last number used: 16

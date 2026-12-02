@@ -158,12 +158,12 @@ object AdminForm: TAdminForm
       end
       object GroupAccount: TGroupBox
         Left = 8
-        Height = 150
+        Height = 100
         Top = 326
         Width = 776
         Anchors = [akTop, akLeft, akRight]
-        Caption = 'Your account at link.epubunum.com'
-        ClientHeight = 130
+        Caption = 'THIS PROGRAM and your account at link.epubunum.com'
+        ClientHeight = 80
         ClientWidth = 772
         TabOrder = 2
         object LabelAccount: TLabel
@@ -206,42 +206,53 @@ object AdminForm: TAdminForm
           ParentColor = False
           ParentFont = False
         end
+      end
+      object GroupServerAccount: TGroupBox
+        Left = 8
+        Height = 62
+        Top = 432
+        Width = 776
+        Anchors = [akTop, akLeft, akRight]
+        Caption = 'THE SERVER and your account'
+        ClientHeight = 42
+        ClientWidth = 772
+        TabOrder = 3
         object LabelActivate: TLabel
           Left = 8
           Height = 15
-          Top = 94
+          Top = 10
           Width = 330
-          Caption = 'Put the SERVER in the account - a key made on the site:'
+          Caption = 'Not connected.'
           ParentColor = False
         end
         object EditActivate: TEdit
           Left = 344
           Height = 23
-          Top = 90
+          Top = 6
           Width = 200
-          TabOrder = 2
-          TextHint = 'ABCD-EFGH-JKMN'
+          TabOrder = 0
+          TextHint = 'the key, as XXXX-XXXX-XXXX'
         end
         object ButtonActivate: TButton
           Left = 552
           Height = 27
-          Top = 88
+          Top = 4
           Width = 110
           Caption = 'Activate'
           OnClick = ButtonActivateClick
-          TabOrder = 3
+          TabOrder = 1
         end
       end
       object GroupName: TGroupBox
         Left = 8
         Height = 62
-        Top = 482
+        Top = 500
         Width = 776
         Anchors = [akTop, akLeft, akRight]
         Caption = 'The name readers see'
         ClientHeight = 42
         ClientWidth = 772
-        TabOrder = 3
+        TabOrder = 4
         object EditName: TEdit
           Left = 8
           Height = 23

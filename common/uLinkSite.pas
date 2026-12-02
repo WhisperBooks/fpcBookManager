@@ -152,7 +152,7 @@ function LinkSiteId(const AId: string): string;
 implementation
 
 uses
-  fphttpclient, opensslsockets, uLinkCommon;
+  fphttpclient, opensslsockets, {$ifdef unix} openssl, {$endif} uLinkCommon;
 
 function LinkSiteId(const AId: string): string;
 var
@@ -379,5 +379,26 @@ procedure TLinkSite.Release;
 begin
   Post('/api/release.php', Signed).Free;
 end;
+
+{$ifdef unix}
+{ Free Pascal 3.2.2 looks for libssl.so, then .so.1.1 and older: it does
+  not know OpenSSL 3, the only one of a present Linux (Debian 13), where
+  plain libssl.so is there only with the development package. Its last
+  and oldest name is given up for ".3", unless the list has it already (a
+  newer Free Pascal). An older OpenSSL, where there is one, is still
+  taken first. }
+procedure KnowOpenSsl3;
+var
+  I: Integer;
+begin
+  for I := Low(DLLVersions) to High(DLLVersions) do
+    if DLLVersions[I] = '.3' then
+      Exit;
+  DLLVersions[High(DLLVersions)] := '.3';
+end;
+
+initialization
+  KnowOpenSsl3;
+{$endif}
 
 end.

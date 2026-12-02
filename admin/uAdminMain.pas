@@ -65,6 +65,7 @@ type
     GroupAuth: TGroupBox;
     GroupFind: TGroupBox;
     GroupName: TGroupBox;
+    GroupServerAccount: TGroupBox;
     LabelAccount: TLabel;
     LabelActivate: TLabel;
     LabelAddress: TLabel;
@@ -347,8 +348,17 @@ begin
   ButtonPair.Enabled := Connected and not FAdmin;
   ButtonUseToken.Enabled := Connected and not FAdmin;
   EditToken.Enabled := Connected and not FAdmin;
+  // a server that is in an account needs no key
+  ButtonActivate.Visible := not FServerTickets;
+  EditActivate.Visible := not FServerTickets;
   ButtonActivate.Enabled := Connected and FAdmin;
   EditActivate.Enabled := Connected and FAdmin;
+  if not Connected then
+    LabelActivate.Caption := 'Not connected.'
+  else if FServerTickets then
+    LabelActivate.Caption := 'The server is in your account.'
+  else
+    LabelActivate.Caption := 'The server is in NO account. A key made on the site:';
   ButtonRename.Enabled := Connected and FAdmin;
   EditName.Enabled := Connected and FAdmin;
   TabLibrary.Enabled := Connected and FAdmin;
@@ -507,11 +517,13 @@ begin
       if FServerTickets then
         Line := Line + #13#10'The server is in an account at the link site.'
       else if JBool(TJSONObject(Site), 'registered', False) then
-        Line := Line + #13#10'The link site knows the server, but no account has it: activate it below.'
+        Line := Line + #13#10'The link site knows the server, but no account has it: it needs a key (below).'
       else
-        Line := Line + #13#10'The server is in no account yet: activate it below.';
+        Line := Line + #13#10'The server is in no account yet: it needs a key (below).';
     end;
     LabelServer.Caption := Line;
+    // the server's box follows what the site said of it
+    UpdateEnabled;
 
     // the folders
     Shown := '';
