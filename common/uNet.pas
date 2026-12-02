@@ -283,12 +283,23 @@ function PortFree(APort: Word): Boolean;
 var
   S: Longint;
   Addr: TInetSockAddr;
+  {$ifdef unix}
+  Opt: Longint;
+  {$endif}
 begin
   Result := False;
   S := fpSocket(AF_INET, SOCK_STREAM, 0);
   if S < 0 then
     Exit;
   try
+    {$ifdef unix}
+    // as fphttpserver binds on Unix: a port whose last connections are
+    // still closing (a server just stopped - up to a minute) is free; one
+    // with a listener is not. Not on Windows: there this option takes a
+    // port from a running listener
+    Opt := 1;
+    fpSetSockOpt(S, SOL_SOCKET, SO_REUSEADDR, @Opt, SizeOf(Opt));
+    {$endif}
     Addr := Default(TInetSockAddr);
     Addr.sin_family := AF_INET;
     Addr.sin_port := htons(APort);

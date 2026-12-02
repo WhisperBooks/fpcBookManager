@@ -179,4 +179,18 @@ uServer) and the .lpr have NOT met the Linux compiler yet. Trixie has
 OpenSSL 3 only: the link site from FPC 3.2.2 there is expected to fail -
 not seen yet.
 
-Last number used: 12
+Delivery 13: Delivery 12 RAN on the Pi: a clean compile (no hint), the
+server serves, the admin program on Windows manages it (folder, free
+space, folder browser). FAULT: stopped and started again within a minute
+the server took 47822, not 47821 - and the Avahi file made just before
+says 47821, so an Apple TV would ask the wrong port. uNet.PortFree bound
+its test socket without SO_REUSEADDR, so the stopped server's closing
+connections (the admin program asks every 2 s) kept the port "taken";
+fphttpserver itself sets ReuseAddress on Unix (its SetupSocket), so the
+real bind would have worked. PortFree now sets it too, on Unix only.
+Read in FPC 3.2.2's source, NOT seen on the Pi: `ss -ltn` was not asked
+for - if 47822 comes again, ask for it before another guess.
+- The Avahi file holds the port and the name as they were when it was
+  printed: after a rename or a --port it is printed again.
+
+Last number used: 13
