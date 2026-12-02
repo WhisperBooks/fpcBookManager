@@ -59,6 +59,82 @@ paths from the repository's root. Never commit or push.
 - A function's dynamic array result starts as `Result := nil` (FPC warns
   on SetLength of a result not yet set).
 
+## Session handover (2026-12-02, after delivery 17) - READ THIS FIRST
+
+The first day: from nothing to an Apple TV playing a book from a
+Raspberry Pi. The list below is the state; "Where things stand" under it
+is the history, delivery by delivery, and stays.
+
+**Seen working** (the owner's machines):
+- Windows (build 10 on): the server serves 24 books; Bonjour by
+  dnsapi.dll; the admin program finds it, manages folders, renames,
+  activates, joins the account, pairs through the account (admin by
+  ticket); the Apple TV (ReaderTVOS 0.0.42) found it, was paired by its
+  code from the Devices tab, listed the books and fetched their covers.
+- Raspberry Pi 5, Debian 13, aarch64 (build 13): a clean compile with
+  apt's FPC 3.2.2; managed from the admin program on Windows by the
+  admin token; the Apple TV through an Avahi file - paired, listed,
+  opened and PLAYED a book (/slice); activated into the account once
+  libssl-dev was there. notes/quirks-pi5.md has all of it.
+
+**Delivered, not yet confirmed by the owner** (ask what he saw before
+building on any of it):
+- 11: Enter in the reader's code box presses Pair.
+- 13: the quick stop-and-start on the Pi still giving 47821.
+- 14: the Server tab's two account boxes - the .lfm edited BY HAND (a
+  new TGroupBox, GroupServerAccount); and whether that was what he
+  called "misleading" at all (he did not say).
+- 15: '.3' added to FPC's OpenSSL names (uLinkSite, Unix only) - not
+  compiled on either system; his Pi has libssl-dev now, so only
+  `sudo apt remove libssl-dev` there proves it.
+- Playing a book from the WINDOWS server (only lists and covers seen).
+- The 6a self-pairing (/pair on this server, the Vega reader), /taken,
+  /space, /bye: no reader has called them.
+
+**Open, his to choose** (he was asked "which next" and stopped for the
+day):
+1. The Pi as a service at boot (server/bookmanagerd.service - never
+   tried; its user has its own settings, so folder, token, activation
+   and the Avahi file are done again as that user).
+2. Bonjour from the server itself on Linux (Avahi's D-Bus or its client
+   library, or mDNS written here) in place of the printed file, which
+   is a snapshot of name and port.
+3. ReaderTVOS, another repo, only if he asks: many BookManagers shown
+   apart (he: "You should be able to connect to many BookManager library
+   sources" - I offered one entry a source, or one merged shelf; no
+   answer yet); the wait text "open its reader tab"; the browse not
+   started again after DefunctConnection; the token kept under the id
+   (notes/Link-id-proposal.md - he: "That sounds better at least").
+4. README's "Not built yet": sending books to a device, EpubBuilder,
+   covers, an index sent ahead.
+
+**What I got wrong today - do not repeat:**
+- "The Apple TV pairs itself": no, only the Vega reader does.
+- "Type the server's address on the Apple TV": it has no such box; it
+  finds BookManager by Bonjour ONLY. Read the reader's source before
+  saying what a reader does.
+- {%H-} and {$warn} above the uses clause (deliveries 4 and 5).
+- Told him to swipe up to close the TV app without saying where; he
+  answered that a TV remote cannot. Give the control by its name.
+
+**How he works** (beyond the Rules):
+- He sends a log, a console or a screenshot with a few words. The log
+  first: say what it shows, then the cause, then the zip. Never a cause
+  without the line that shows it; when it is read from source and not
+  seen, say so.
+- Short answers. A command in full, on one line, ready to paste.
+- He applies the zip, builds (Windows: the Lazarus IDE; Pi: git pull
+  and the fpc line), runs and pushes. Each zip says what it goes on top
+  of. The title bar and the server's first line give the build that
+  actually ran - check it before reading a fault into a log.
+- The TV's log: `xcrun devicectl device copy from --device <id>
+  --domain-type appDataContainer --domain-identifier com.epubunum.reader
+  --source Library/Caches/EpubUnum/EpubReader-debug.log --destination
+  ~/Downloads/EpubReader-debug.log` (`xcrun devicectl list devices` for
+  the id). There is no terminal screen grab of a real Apple TV.
+- An admin token was pasted into the chat early on: it was to be
+  replaced. Never repeat one.
+
 ## Where things stand
 
 Delivery 1 (2026-12-02): everything, never compiled. README "Not built
@@ -232,4 +308,6 @@ build to the Apple TV playing, each fault of 2026-12-02 and its cure,
 up when the Pi shows something new (the service, build 15 without
 libssl-dev, the quick stop-and-start).
 
-Last number used: 16
+Delivery 17: the session handover above. No code but the build number.
+
+Last number used: 17
