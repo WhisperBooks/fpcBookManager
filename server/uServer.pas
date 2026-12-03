@@ -408,6 +408,14 @@ var
   Url: string;
   P: Integer;
 begin
+  // Every answer says the connection ends with it: fphttpserver (FPC
+  // 3.2.2) closes it after each answer, and an HTTP/1.1 answer that does
+  // not say so promises the opposite. FFmpeg 8.1 took the promise: to
+  // seek it read the rest of the answer (all 242 MB of a book's audio)
+  // to ask again on the same connection, found it closed, and gave up
+  // with "Invalid data found when processing input" - the desktop
+  // reader could not play a book from here (delivery 20).
+  AResponse.SetCustomHeader('Connection', 'close');
   try
     Url := ARequest.URL;
     P := Pos('?', Url);

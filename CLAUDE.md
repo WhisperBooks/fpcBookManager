@@ -355,5 +355,36 @@ site). No code but the build number.
 Delivery 19: notes/code-only.md (the owner: "write that up") - the
 proposal of readers paired through the link site by one code. A note
 only; no code but the build number.
+Delivery 20: every answer carries "Connection: close" (server/uServer.pas
+HandleRequest, one line; common/uVersion.pas 20). NOT COMPILED.
+- WHY (epubunum's session 28, 2026-12-03): the desktop reader (FFmpeg
+  8.1 by TFFMpegAPI) could not play a book streamed from the Pi - text
+  yes, sound "Invalid data found when processing input" 4.1 s after each
+  Play. The owner's `ffprobe -v trace` of the /slice address shows it:
+  the first answer (Range: bytes=0-) is right; to seek to the moov at
+  the end FFmpeg "soft-seeks ... by draining 242375801 remaining
+  byte(s)" - it READS THE REST of the answer to ask again ON THE SAME
+  CONNECTION - and gets "Error reading HTTP response: End of file",
+  because fphttpserver closed it. An HTTP/1.1 answer without "Connection:
+  close" says the connection stays; FPC 3.2.2's fphttpserver never keeps
+  one. curl's answers were right throughout (0-99 and 242000000-: 206,
+  Content-Range, Accept-Ranges) and the server's log has no error.
+- The Apple TV, Vega and the Android readers never showed it: they ask
+  for ranges they read to the end, or open a connection a call.
+- NOT KNOWN UNTIL IT RUNS: that FFmpeg 8.1 then opens a new connection
+  for each seek (its `willclose`, set by this header - read in its
+  source from memory, not tried: only FFmpeg 6.1 was at hand, which
+  never reuses); that SetCustomHeader('Connection', ...) is sent by FPC
+  3.2.2 as the two Range headers are. TO SEE: the ffprobe command again
+  - "header='Connection: close'" in each answer, no "Soft-seeking", the
+  book's duration printed; then the desktop reader plays at the first
+  Play.
+- THE PI RUNS BUILD 13 (its log's first line): this build there brings
+  deliveries 14 - 19 with it (15's OpenSSL name, never compiled).
+- If a later FPC keeps connections (fphttpserver's KeepConnections, FPC
+  3.3.1): the header still makes each one end, which is right for
+  answers this long; think again before taking it out.
+- epubunum's notes/Link-protocol.md says the same of every server of the
+  link (its zip 567).
 
-Last number used: 19
+Last number used: 20
