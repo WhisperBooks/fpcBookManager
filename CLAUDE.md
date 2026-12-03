@@ -59,7 +59,7 @@ paths from the repository's root. Never commit or push.
 - A function's dynamic array result starts as `Result := nil` (FPC warns
   on SetLength of a result not yet set).
 
-## Session handover (2026-12-02, after delivery 17) - READ THIS FIRST
+## Session handover (2026-12-02, after delivery 18) - READ THIS FIRST
 
 The first day: from nothing to an Apple TV playing a book from a
 Raspberry Pi. The list below is the state; "Where things stand" under it
@@ -76,6 +76,27 @@ is the history, delivery by delivery, and stays.
   admin token; the Apple TV through an Avahi file - paired, listed,
   opened and PLAYED a book (/slice); activated into the account once
   libssl-dev was there. notes/quirks-pi5.md has all of it.
+
+**Seen working after the handover was first written** (the same
+evening; the Pi's server still build 13 then):
+- The owner: "everything was applied" - deliveries 14 to 17 are in the
+  repository. Whether 14 and 15 COMPILED and ran he did not say.
+- THREE KINDS OF READER now pair with this server:
+  1. Apple TV - found by Bonjour / Avahi, shows its own code, the server
+     asks it (Devices tab: Ask it to pair, the code, Pair).
+  2. Fire TV on VEGA - the protocol's 6a: an address typed on the
+     reader, it POSTs /pair, the server logged "pairing: Fire TV (Vega)
+     at ... asks for a code - it is shown in the admin program". The
+     owner did not see the code on the Devices tab ("Never showed in
+     devices", "No it isn't"), then "Oh - found it" - WHERE he found it
+     and why it was missed he has not said: ASK, and make the panel
+     harder to miss (it shows only while a code lives, above the paired
+     list). Whether Vega then listed and played: not said.
+  3. Fire TV stick on Android (32-bit) - hears the UDP announcements, no
+     Bonjour; its link panel open, it appears in the readers list, Ask
+     it to pair, its code, Pair. "That worked".
+- The Pi's library grew to 13 books, 6.7 GB; the account has 4
+  installations.
 
 **Delivered, not yet confirmed by the owner** (ask what he saw before
 building on any of it):
@@ -107,6 +128,23 @@ day):
    (notes/Link-id-proposal.md - he: "That sounds better at least").
 4. README's "Not built yet": sending books to a device, EpubBuilder,
    covers, an index sent ahead.
+5. READERS PAIRED THROUGH THE LINK SITE (his question, 18:44: a link
+   code on the TV, then link.epubunum.com authenticates it with
+   BookManager; accounts needed, BookManagers registered). Answered:
+   yes, and the site has every piece already - code.php gives an
+   installation with a screen a code AND a url for a QR code, status.php
+   says when it is claimed and lists the account's other installations,
+   ticket.php gives a ticket for one of them, the server's /pair/ticket
+   takes it and asks check.php. It is what the admin program does (Join
+   my account, Pair through my account); THIS SERVER NEEDS NOTHING NEW -
+   a ticket from an app that is not BookManagerAdmin gets the role
+   reader. The work is in each reader (ReaderTVOS, ReaderVega, the
+   Delphi readers) and the Delphi BookManager, whose /pair/ticket the
+   protocol note says is "EpubBuilder only". Not offered by the site:
+   where a BookManager IS - the reader still finds it on the network
+   (Bonjour, UDP, a typed address). The code pairing stays, for a
+   network without internet. Nothing decided; no code. Written up as
+   notes/code-only.md (delivery 19), with its open questions.
 
 **What I got wrong today - do not repeat:**
 - "The Apple TV pairs itself": no, only the Vega reader does.
@@ -310,4 +348,12 @@ libssl-dev, the quick stop-and-start).
 
 Delivery 17: the session handover above. No code but the build number.
 
-Last number used: 17
+Delivery 18: the handover brought up to the end of the day (three
+kinds of reader paired; the question of readers paired through the link
+site). No code but the build number.
+
+Delivery 19: notes/code-only.md (the owner: "write that up") - the
+proposal of readers paired through the link site by one code. A note
+only; no code but the build number.
+
+Last number used: 19
