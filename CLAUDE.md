@@ -387,4 +387,29 @@ HandleRequest, one line; common/uVersion.pas 20). NOT COMPILED.
 - epubunum's notes/Link-protocol.md says the same of every server of the
   link (its zip 567).
 
-Last number used: 20
+Delivery 21: the NICKNAME readers show the server by. NOT COMPILED.
+Files: server/uSettings.pas, server/uServer.pas, server/uAnnounce.pas,
+admin/uAdminMain.pas + .lfm, README.md, notes/quirks-pi5.md,
+common/uVersion.pas (21), CLAUDE.md.
+- WHY (epubunum's session 30, 2026-12-04 21:52 - 22:07, the owner): "it
+  would be better if you could name the server(s) ... both BookManager
+  and the headless fpc server" / "There is no need to rename a server.
+  This is only the displayed name, it's nickname which need have no
+  internal relation to anything ... The server should just advertise
+  itself as AKA e.g. "Bedroom server". This nickname can default to the
+  current default but be changed by the user" / "This then allows the
+  server to have a friendly name when shown to the user".
+- Settings "nick" (TSettings.Nick / SetNick - '' = none); announced and
+  in /info as "nick" only when set; the admin state has "nick" always;
+  /admin/config takes {"nick": ...} ('' takes it away), logged.
+- The admin program: "The name readers see" is now "Shown to readers
+  as", its button Set (was Rename): it sends the NICK - no question, no
+  pairing lost; the box shows the nick, else the name. The server's NAME
+  can no longer be changed from the admin program (the "name" key of
+  /admin/config still works - kept for an older admin).
+- Readers: epubunum 0.0.650's Delphi reader shows a server by its nick
+  (uLink's TLinkPeer.Nick / LinkPeerShown); ReaderTVOS and ReaderVega
+  still show the name (OWED in their repositories) - a nick changes
+  nothing for them.
+
+Last number used: 21

@@ -135,7 +135,10 @@ stopped there; build 12.
   once available and once not. The reader's matter (ReaderTVOS).
 - A reader keeps its pairing under BookManager's NAME: rename a server
   and the reader must be paired again.
-  (`notes/Link-id-proposal.md` is the cure proposed.)
+  (`notes/Link-id-proposal.md` is the cure proposed.) Since delivery 21
+  the admin program does not rename: it sets the NICKNAME readers show
+  (`"nick"`), which nothing depends on; the Delphi reader (epubunum
+  0.0.649) also finds a renamed server by its id.
 - ReaderTVOS 0.0.42: after the app comes back from the background its
   Bonjour browse can fail ("-65569: DefunctConnection") and is not
   started again while an older BookManager still has an address. Close

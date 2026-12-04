@@ -519,6 +519,9 @@ begin
   O.Add('link', LINK_VERSION);
   O.Add('app', APP_SERVER);
   O.Add('name', FSettings.Name);
+  // the name readers show it by, when its owner gave one (delivery 21)
+  if FSettings.Nick <> '' then
+    O.Add('nick', FSettings.Nick);
   O.Add('id', FSettings.Id);
   O.Add('paired', ACall.Paired);
   // it takes a ticket of the link site in place of the code
@@ -846,6 +849,7 @@ begin
     Result.Add('ok', True);
     Result.Add('app', APP_SERVER);
     Result.Add('name', FSettings.Name);
+    Result.Add('nick', FSettings.Nick);
     Result.Add('id', FSettings.Id);
     Result.Add('version', VersionText);
     Result.Add('os', MachineOs);
@@ -950,6 +954,17 @@ begin
       FSettings.SetName(S);
       Log('admin: %s named the server "%s" - readers find their pairing by the name and must pair again',
         [ACall.Who.Name, S]);
+    end;
+    // the name readers show it by (delivery 21): '' takes it away
+    V := Body.Find('nick', jtString);
+    if (V <> nil) and (Tidy(V.AsString) <> FSettings.Nick) then
+    begin
+      FSettings.SetNick(Tidy(V.AsString));
+      if FSettings.Nick = '' then
+        Log('admin: %s took the name shown to readers away - they show "%s"', [ACall.Who.Name, FSettings.Name])
+      else
+        Log('admin: %s set the name shown to readers to "%s" (its name "%s" unchanged - readers stay paired)',
+          [ACall.Who.Name, FSettings.Nick, FSettings.Name]);
     end;
     V := Body.Find('codePairing', jtBoolean);
     if (V <> nil) and (V.AsBoolean <> FSettings.CodePairing) then

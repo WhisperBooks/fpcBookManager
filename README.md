@@ -126,7 +126,10 @@ file:
 
 - **Server**: **Find** listens three seconds for announcements; or type
   the address (the server's log shows it). Then the right to manage it
-  (above), your account, and the name readers see.
+  (above), your account, and **Shown to readers as** - a nickname
+  ("Bedroom server") readers show the server by, set at once; its own
+  name, and every pairing, stay as they are (delivery 21). Its own name
+  or nothing takes the nickname away.
 - **Library**: the folders served, chosen by walking the *server's*
   folders; how many books it found.
 - **Devices**: who is paired, when each last called, **End its pairing**;

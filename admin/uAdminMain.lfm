@@ -249,7 +249,7 @@ object AdminForm: TAdminForm
         Top = 500
         Width = 776
         Anchors = [akTop, akLeft, akRight]
-        Caption = 'The name readers see'
+        Caption = 'Shown to readers as'
         ClientHeight = 42
         ClientWidth = 772
         TabOrder = 4
@@ -265,7 +265,7 @@ object AdminForm: TAdminForm
           Height = 27
           Top = 4
           Width = 100
-          Caption = 'Rename'
+          Caption = 'Set'
           OnClick = ButtonRenameClick
           TabOrder = 1
         end

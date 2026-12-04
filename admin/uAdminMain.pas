@@ -139,6 +139,8 @@ type
     FServerId: string;
     { Its name. }
     FServerName: string;
+    { The name readers show it by ('' = none: its name; delivery 21). }
+    FServerNick: string;
     { Whether it takes tickets of the link site. }
     FServerTickets: Boolean;
     { Whether this program may manage it. }
@@ -504,8 +506,13 @@ begin
   FUpdating := True;
   try
     FServerName := JStr(AStatus, 'name', FServerName);
+    FServerNick := JStr(AStatus, 'nick', '');
+    // the name readers show it by: its nick, else its name (delivery 21)
     if not EditName.Focused then
-      EditName.Text := FServerName;
+      if FServerNick <> '' then
+        EditName.Text := FServerNick
+      else
+        EditName.Text := FServerName;
     CheckCode.Checked := JBool(AStatus, 'codePairing', True);
 
     Line := Format('%s'#13#10'at %s:%d, version %s, %s', [FServerName, FClient.Host, FClient.Port,
@@ -1100,28 +1107,30 @@ var
   O: TJSONObject;
   Wanted: string;
 begin
-  // the name typed is taken NOW: while the question below is open the
-  // server is still asked for its state, and the box - no longer the
-  // control being typed in - is set back to the server's present name
-  // (zip 08: Rename sent the old name and nothing changed)
+  // the name readers SHOW the server by (delivery 21 - the owner, 2026-12-04:
+  // "There is no need to rename a server. This is only the displayed name,
+  // it's nickname"): its name, and every pairing, stay as they are. The
+  // text is taken now - the state's next answer may set the box back
   Wanted := Trim(EditName.Text);
+  // its own name, or nothing: no nick
   if (Wanted = '') or (Wanted = FServerName) then
+    Wanted := '';
+  if Wanted = FServerNick then
     Exit;
-  if MessageDlg('Readers find their pairing by the server''s name: every reader paired with "' + FServerName +
-    '" will have to pair again. Rename it to "' + Wanted + '"?', mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
-  begin
-    EditName.Text := FServerName;
-    Exit;
-  end;
   O := TJSONObject.Create;
   try
-    O.Add('name', Wanted);
+    O.Add('nick', Wanted);
     SendConfig(O.AsJSON);
   finally
     O.Free;
   end;
-  if FServerName = Wanted then
-    Say('The server is now called ' + FServerName + '.')
+  if FServerNick = Wanted then
+  begin
+    if Wanted = '' then
+      Say('Readers show the server as ' + FServerName + '.')
+    else
+      Say('Readers show the server as ' + FServerNick + ' (it is still ' + FServerName + ' to them).');
+  end
   else
     Say('The server did not take the name.');
 end;

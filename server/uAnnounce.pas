@@ -58,6 +58,9 @@ begin
     O.Add('link', LINK_VERSION);
     O.Add('app', APP_SERVER);
     O.Add('name', FSettings.Name);
+    // the name readers show it by (delivery 21)
+    if FSettings.Nick <> '' then
+      O.Add('nick', FSettings.Nick);
     O.Add('id', FSettings.Id);
     if ABye then
     begin

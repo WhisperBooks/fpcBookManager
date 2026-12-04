@@ -46,6 +46,8 @@ type
     FId: string;
     { Its name. }
     FName: string;
+    { The name readers SHOW it by ('' = none; delivery 21). }
+    FNick: string;
     { The first HTTP port tried. }
     FPort: Integer;
     { Whether a 6-digit code is offered (shown in the admin program). }
@@ -84,6 +86,10 @@ type
     function Id: string;
     { Its name. }
     function Name: string;
+    { The name readers SHOW it by - its owner's ("Bedroom server";
+      delivery 21: announced and in /info as "nick"); '' = none, its name
+      is shown. Nothing finds the server by it. }
+    function Nick: string;
     { The first HTTP port tried. }
     function Port: Integer;
     { Whether a 6-digit code is offered. }
@@ -105,6 +111,9 @@ type
     { A new name (kept). Readers find their token by the server's NAME:
       those paired must pair again. }
     procedure SetName(const AName: string);
+    { The name readers show it by (kept; '' takes it away). Unlike the
+      name, nothing depends on it: readers stay paired. }
+    procedure SetNick(const ANick: string);
     { Another first port (kept; used at the next start). }
     procedure SetPort(APort: Integer);
     { Whether a 6-digit code is offered (kept). }
@@ -237,6 +246,7 @@ begin
     try
       FId := CleanId(JStr(Root, 'id'));
       FName := Trim(JStr(Root, 'name'));
+      FNick := Trim(JStr(Root, 'nick'));
       FPort := JInt(Root, 'port', LINK_HTTP_PORT);
       FCodePairing := JBool(Root, 'codePairing', True);
       FSiteKey := JStr(Root, 'siteKey');
@@ -316,6 +326,8 @@ begin
   try
     Root.Add('id', FId);
     Root.Add('name', FName);
+    if FNick <> '' then
+      Root.Add('nick', FNick);
     Root.Add('port', FPort);
     Root.Add('codePairing', FCodePairing);
     Root.Add('siteKey', FSiteKey);
@@ -477,6 +489,27 @@ begin
   FLock.Enter;
   try
     Result := StringsArray(FDirect);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TSettings.Nick: string;
+begin
+  FLock.Enter;
+  try
+    Result := FNick;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TSettings.SetNick(const ANick: string);
+begin
+  FLock.Enter;
+  try
+    FNick := Trim(ANick);
+    SaveLocked;
   finally
     FLock.Leave;
   end;
