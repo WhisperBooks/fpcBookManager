@@ -64,7 +64,9 @@ begin
   WriteLn('Changing the settings (each does it, says so and ends):');
   WriteLn('  --add-folder PATH                 serve the .epub books of PATH and its sub folders');
   WriteLn('  --remove-folder PATH              stop serving PATH');
-  WriteLn('  --name NAME                       the name readers see (paired readers must pair again)');
+  WriteLn('  --nick NAME                       the name readers SHOW it by ("Bedroom server"); pairings stay');
+  WriteLn('  --no-nick                         readers show its name again');
+  WriteLn('  --name NAME                       its own name (paired readers must pair again - --nick is the one to use)');
   WriteLn('  --port N                          the first HTTP port tried (default 47821)');
   WriteLn('  --activate KEY                    join your account: KEY is made at ', LINK_SITE_URL);
   WriteLn('  --label TEXT                      with --activate: what the site calls this server');
@@ -113,6 +115,10 @@ var
 begin
   WriteLn('settings   ', ASettings.FileName);
   WriteLn('name       ', ASettings.Name);
+  if ASettings.Nick <> '' then
+    WriteLn('shown as   ', ASettings.Nick)
+  else
+    WriteLn('shown as   its name (no --nick)');
   WriteLn('id         ', ASettings.Id);
   WriteLn('port       ', ASettings.Port);
   List := ASettings.Folders;
@@ -317,6 +323,22 @@ begin
           raise Exception.Create('--name needs a name');
         Settings.SetName(Value);
         WriteLn('named "', Settings.Name, '" (readers paired under another name must pair again)');
+        Changed := True;
+      end
+      // the name readers show it by (delivery 21): nothing depends on it
+      else if Arg = '--nick' then
+      begin
+        Value := Trim(Next);
+        if Value = '' then
+          raise Exception.Create('--nick needs a name (--no-nick takes it away)');
+        Settings.SetNick(Value);
+        WriteLn('readers show it as "', Settings.Nick, '" (its name "', Settings.Name, '" unchanged - pairings stay)');
+        Changed := True;
+      end
+      else if Arg = '--no-nick' then
+      begin
+        Settings.SetNick('');
+        WriteLn('readers show it by its name, "', Settings.Name, '"');
         Changed := True;
       end
       else if Arg = '--port' then

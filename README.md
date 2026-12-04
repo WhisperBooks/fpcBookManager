@@ -100,8 +100,13 @@ tickets) - books are served without it:
     bookmanagerd --activate ABCD-EFGH-JKMN    join your account (key from the site)
     bookmanagerd                              serve until stopped (Ctrl+C)
 
-`bookmanagerd --help` lists the rest (`--name`, `--port`, `--label`,
-`--admin-token`, `--show`, `--config FILE`, `--avahi`). An option that
+    bookmanagerd --nick "Bedroom server"      the name readers show it by
+
+`bookmanagerd --help` lists the rest (`--no-nick`, `--name`, `--port`,
+`--label`, `--admin-token`, `--show`, `--config FILE`, `--avahi`).
+`--nick` is the name to change: readers show it, nothing depends on it.
+`--name` changes the server's own name, by which readers other than
+epubunum's Delphi reader keep their pairing. An option that
 changes the settings does it, says so and ends. **Stop a running server
 before changing its settings from the command line** - it would write its
 own over them; while it runs, change them from the admin program.

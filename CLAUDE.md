@@ -412,4 +412,13 @@ common/uVersion.pas (21), CLAUDE.md.
   still show the name (OWED in their repositories) - a nick changes
   nothing for them.
 
-Last number used: 21
+Delivery 22 (on top of 21): `--nick NAME` and `--no-nick` on the command
+line. NOT COMPILED. Files: server/bookmanagerd.lpr, README.md,
+common/uVersion.pas (22), CLAUDE.md.
+- The owner 22:33: "why is there no command like setting?" - delivery 21
+  set the nick from the admin program only. Now: --nick NAME (a name
+  needed), --no-nick; --help lists them before --name (which now says to
+  use --nick); --show prints "shown as". Like every option that changes
+  the settings: the server stopped first (README).
+
+Last number used: 22
