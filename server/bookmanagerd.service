@@ -1,5 +1,10 @@
 # systemd unit for bookmanagerd on a Raspberry Pi (or any Linux).
 #
+# The easy way (delivery 23): sudo bookmanagerd --install-service writes a
+# unit like this one, for the user running sudo (or --user NAME), and
+# starts it; sudo bookmanagerd --uninstall-service takes it away. By hand,
+# for a user of its own:
+#
 #   sudo useradd --system --create-home --home-dir /var/lib/bookmanager bookmanager
 #   sudo install -m 755 bookmanagerd /usr/local/bin/
 #   sudo -u bookmanager bookmanagerd --add-folder /srv/books
@@ -8,7 +13,8 @@
 #   sudo systemctl enable --now bookmanagerd
 #
 # The settings are in /var/lib/bookmanager/.config/bookmanagerd/bookmanagerd.json.
-# Stop the service before changing them from the command line.
+# Change them as that user while it runs: sudo -u bookmanager bookmanagerd
+# --nick "Bedroom server" (the running server takes the change at once).
 
 [Unit]
 Description=BookManager without a window (epubunum)
@@ -17,7 +23,8 @@ Wants=network-online.target
 
 [Service]
 User=bookmanager
-ExecStart=/usr/local/bin/bookmanagerd
+Type=simple
+ExecStart=/usr/local/bin/bookmanagerd --server
 Restart=on-failure
 RestartSec=5
 # it only reads the books

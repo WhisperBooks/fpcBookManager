@@ -7,10 +7,12 @@
   (--activate) and is then managed from the admin program
   (BookManagerAdmin, a Lazarus program) on another computer.
 
-  Started with an option that changes the settings, it changes them, says
-  so and ends; started with none, it serves until it is stopped (Ctrl+C,
-  SIGTERM). Stop a running server before changing its settings from the
-  command line: it would write its own over them.
+  Started with nothing, it lists what it takes. --server serves until it
+  is stopped (Ctrl+C, SIGTERM) - what the service runs: --install-service
+  makes it start with the computer (Linux, systemd). An option that
+  changes the settings changes them, says so and ends; with the server
+  running on this computer, the running server is told and takes the
+  change at once (uControl - delivery 23).
 
   Free Pascal 3.2 or later; no package beyond those that come with it.
   Windows, Linux (a Raspberry Pi), macOS. *)
@@ -22,8 +24,8 @@ uses
   {$ifdef unix} cthreads, BaseUnix, {$endif}
   {$ifdef windows} Windows, {$endif}
   Classes, SysUtils, Types,
-  uVersion, uLinkCommon, uLinkSite, uNet, uLog, uSettings, uLibrary, uAnnounce, uBonjour, uActivate, uReaders,
-  uServer;
+  fpjson, uVersion, uLinkCommon, uLinkSite, uNet, uLog, uSettings, uLibrary, uAnnounce, uBonjour, uActivate,
+  uReaders, uServer, uControl, uService;
 
 // "Parameter not used" (5024) is off from here: the system's signal and
 // console handlers have their parameter whether it is read or not.
@@ -59,23 +61,28 @@ procedure Usage;
 begin
   WriteLn('bookmanagerd ', VersionText, ' - a BookManager without a window');
   WriteLn;
-  WriteLn('  bookmanagerd                      serve the books until stopped');
+  WriteLn('Run it:');
+  WriteLn('  --server                          serve the books until stopped (Ctrl+C, SIGTERM)');
+  WriteLn('  --install-service [--user NAME]   start it with the computer, as NAME or sudo''s user (Linux; sudo)');
+  WriteLn('  --uninstall-service               no longer start it with the computer (sudo)');
+  WriteLn('  --status                          whether it runs here, and how it is');
   WriteLn;
-  WriteLn('Changing the settings (each does it, says so and ends):');
+  WriteLn('Change its settings (each says so and ends; a server running here takes it at once):');
   WriteLn('  --add-folder PATH                 serve the .epub books of PATH and its sub folders');
   WriteLn('  --remove-folder PATH              stop serving PATH');
   WriteLn('  --nick NAME                       the name readers SHOW it by ("Bedroom server"); pairings stay');
   WriteLn('  --no-nick                         readers show its name again');
-  WriteLn('  --name NAME                       its own name (paired readers must pair again - --nick is the one to use)');
-  WriteLn('  --port N                          the first HTTP port tried (default 47821)');
+  WriteLn('  --code-pairing on|off             whether a reader may pair with a 6-digit code');
   WriteLn('  --activate KEY                    join your account: KEY is made at ', LINK_SITE_URL);
   WriteLn('  --label TEXT                      with --activate: what the site calls this server');
   WriteLn('  --admin-token                     make a token to type into the admin program, and show it');
   WriteLn('  --no-admin-token                  take that token away again');
+  WriteLn('  --port N                          the first HTTP port tried (default 47821; from the next start)');
+  WriteLn('  --name NAME                       its own name (paired readers must pair again - --nick is the one to use)');
   WriteLn;
   WriteLn('Other:');
+  WriteLn('  --show                            the settings (no secrets) - the running server''s when it runs');
   WriteLn('  --config FILE                     the settings file (default: ', DefaultSettingsFile, ')');
-  WriteLn('  --show                            show the settings (no secrets) and end');
   WriteLn('  --avahi                           print an Avahi service file (Bonjour, for iPhone / iPad / Apple TV)');
   WriteLn('  --version, --help');
 end;
@@ -137,36 +144,81 @@ begin
   WriteLn('paired     ', ASettings.PairedCount);
 end;
 
-{ ASettings' folders with APath added (AAdd) or taken out. }
-procedure ChangeFolders(ASettings: TSettings; const APath: string; AAdd: Boolean);
+{ AFolders with APath added (AAdd) or taken out: the path whole, without
+  a delimiter at its end unless it is a drive or the top. }
+function FoldersWith(const AFolders: TStringDynArray; const APath: string; AAdd: Boolean): TStringDynArray;
 var
-  Old, New_: TStringDynArray;
   Full: string;
   I: Integer;
 begin
+  Result := nil;
   Full := ExpandFileName(APath);
   if Length(Full) > 3 then
     Full := ExcludeTrailingPathDelimiter(Full);
-  Old := ASettings.Folders;
-  New_ := nil;
-  for I := 0 to High(Old) do
-    if Old[I] <> Full then
+  for I := 0 to High(AFolders) do
+    if AFolders[I] <> Full then
     begin
-      SetLength(New_, Length(New_) + 1);
-      New_[High(New_)] := Old[I];
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := AFolders[I];
     end;
   if AAdd then
   begin
-    SetLength(New_, Length(New_) + 1);
-    New_[High(New_)] := Full;
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Full;
     if not DirectoryExists(Full) then
       WriteLn('note: ', Full, ' is not there now');
-  end;
-  ASettings.SetFolders(New_);
-  if AAdd then
-    WriteLn('serving ', Full)
+    WriteLn('serving ', Full);
+  end
   else
     WriteLn('no longer serving ', Full);
+end;
+
+{ The running server's state (/admin/status), as --show and --status say
+  it. }
+procedure ShowLive(AStatus: TJSONObject; AFull: Boolean);
+var
+  A: TJSONArray;
+  O: TJSONObject;
+  Site: TJSONObject;
+  I: Integer;
+begin
+  WriteLn('running    yes - port ', JInt(AStatus, 'port'), ', version ', JStr(AStatus, 'version'), ', up ',
+    JInt(AStatus, 'uptime') div 60, ' min');
+  WriteLn('name       ', JStr(AStatus, 'name'));
+  if JStr(AStatus, 'nick') <> '' then
+    WriteLn('shown as   ', JStr(AStatus, 'nick'))
+  else
+    WriteLn('shown as   its name (no --nick)');
+  WriteLn('books      ', JInt(AStatus, 'books'), ' (', JInt(AStatus, 'bytes') div 1073741824, ' GB)');
+  if AStatus.Find('paired', jtArray) <> nil then
+    WriteLn('paired     ', TJSONArray(AStatus.Find('paired', jtArray)).Count);
+  if not AFull then
+    Exit;
+  WriteLn('id         ', JStr(AStatus, 'id'));
+  WriteLn('settings   ', JStr(AStatus, 'settings'));
+  WriteLn('address    ', JStr(AStatus, 'address'));
+  A := TJSONArray(AStatus.Find('folders', jtArray));
+  if (A = nil) or (A.Count = 0) then
+    WriteLn('folders    none - add one with --add-folder PATH')
+  else
+    for I := 0 to A.Count - 1 do
+      if A.Items[I].JSONType = jtObject then
+      begin
+        O := TJSONObject(A.Items[I]);
+        if JBool(O, 'exists', True) then
+          WriteLn('folder     ', JStr(O, 'path'))
+        else
+          WriteLn('folder     ', JStr(O, 'path'), ' (not there now)');
+      end;
+  Site := TJSONObject(AStatus.Find('site', jtObject));
+  if (Site = nil) or not JBool(Site, 'registered') then
+    WriteLn('link site  not activated')
+  else if JBool(Site, 'claimed') then
+    WriteLn('link site  in an account')
+  else
+    WriteLn('link site  known, in no account');
+  WriteLn('code       ', BoolToStr(JBool(AStatus, 'codePairing', True), 'offered (shown by the admin program)',
+    'not offered'));
 end;
 
 { Serves until Quit. }
@@ -241,9 +293,14 @@ end;
 
 var
   Settings: TSettings;
-  ConfigFile, Arg, Value, ActivationKey, SiteLabel: string;
-  I: Integer;
-  Changed, WantShow, WantAvahi: Boolean;
+  I, Port: Integer;
+  Arg, Value, ConfigFile, ActivationKey, SiteLabel, ServiceUser, NewName, NewNick, CodeArg: string;
+  NewPort: Integer;
+  Adds, Removes, Folders: TStringDynArray;
+  NickGiven, TokenNew, TokenNone, LabelGiven, WantShow, WantAvahi, WantServer, WantStatus, WantInstall,
+    WantUninstall, HasChange: Boolean;
+  Config, Answer: TJSONObject;
+  A: TJSONArray;
 
 { The value after option I (which is then skipped); ends the program
   when there is none. }
@@ -258,14 +315,46 @@ begin
   Result := ParamStr(I);
 end;
 
+{ Ends with AWhy said. }
+procedure Fail(const AWhy: string);
+begin
+  WriteLn('bookmanagerd: ', AWhy);
+  Halt(2);
+end;
+
 begin
   {$ifdef windows}
   // names of files and folders are UTF-8 here, as in the link's JSON
   SetMultiByteConversionCodePage(CP_UTF8);
   SetMultiByteRTLFileSystemCodePage(CP_UTF8);
   {$endif}
+  // nothing asked: what it takes (delivery 23 - serving is --server)
+  if ParamCount = 0 then
+  begin
+    Usage;
+    Halt(0);
+  end;
   ConfigFile := DefaultSettingsFile;
-  // first: which settings, and what needs none
+  ActivationKey := '';
+  SiteLabel := '';
+  ServiceUser := '';
+  NewName := '';
+  NewNick := '';
+  CodeArg := '';
+  NewPort := 0;
+  Adds := nil;
+  Removes := nil;
+  NickGiven := False;
+  TokenNew := False;
+  TokenNone := False;
+  LabelGiven := False;
+  WantShow := False;
+  WantAvahi := False;
+  WantServer := False;
+  WantStatus := False;
+  WantInstall := False;
+  WantUninstall := False;
+  // what is asked, all of it first
   I := 1;
   while I <= ParamCount do
   begin
@@ -281,141 +370,331 @@ begin
       Halt(0);
     end
     else if Arg = '--config' then
-      ConfigFile := Next;
+      ConfigFile := Next
+    else if Arg = '--server' then
+      WantServer := True
+    else if Arg = '--status' then
+      WantStatus := True
+    else if Arg = '--install-service' then
+      WantInstall := True
+    else if Arg = '--uninstall-service' then
+      WantUninstall := True
+    else if Arg = '--user' then
+      ServiceUser := Trim(Next)
+    else if Arg = '--add-folder' then
+    begin
+      SetLength(Adds, Length(Adds) + 1);
+      Adds[High(Adds)] := Next;
+    end
+    else if Arg = '--remove-folder' then
+    begin
+      SetLength(Removes, Length(Removes) + 1);
+      Removes[High(Removes)] := Next;
+    end
+    else if Arg = '--name' then
+    begin
+      NewName := Trim(Next);
+      if NewName = '' then
+        Fail('--name needs a name');
+    end
+    // the name readers show it by (delivery 21): nothing depends on it
+    else if Arg = '--nick' then
+    begin
+      NewNick := Trim(Next);
+      if NewNick = '' then
+        Fail('--nick needs a name (--no-nick takes it away)');
+      NickGiven := True;
+    end
+    else if Arg = '--no-nick' then
+    begin
+      NewNick := '';
+      NickGiven := True;
+    end
+    else if Arg = '--code-pairing' then
+    begin
+      CodeArg := LowerCase(Trim(Next));
+      if (CodeArg <> 'on') and (CodeArg <> 'off') then
+        Fail('--code-pairing takes on or off');
+    end
+    else if Arg = '--port' then
+    begin
+      Value := Next;
+      NewPort := StrToIntDef(Value, 0);
+      if (NewPort < 1) or (NewPort > 65535) then
+        Fail('--port needs a number from 1 to 65535');
+    end
+    else if Arg = '--activate' then
+      ActivationKey := Trim(Next)
+    else if Arg = '--label' then
+    begin
+      SiteLabel := Trim(Next);
+      LabelGiven := True;
+    end
+    else if Arg = '--admin-token' then
+      TokenNew := True
+    else if Arg = '--no-admin-token' then
+      TokenNone := True
+    else if Arg = '--show' then
+      WantShow := True
+    else if Arg = '--avahi' then
+      WantAvahi := True
+    else
+      Fail('unknown option ' + Arg + ' (bookmanagerd alone lists them)');
     Inc(I);
   end;
+  HasChange := (Length(Adds) > 0) or (Length(Removes) > 0) or (NewName <> '') or NickGiven or (CodeArg <> '') or
+    (NewPort > 0) or (ActivationKey <> '') or TokenNew or TokenNone;
+
+  // the service: as root, before any settings are read (root's own are
+  // not the server's)
+  if WantInstall or WantUninstall then
+  begin
+    if HasChange or WantServer or WantShow or WantStatus or WantAvahi or (WantInstall and WantUninstall) then
+      Fail('--install-service and --uninstall-service go alone (with --user, --config)');
+    try
+      if WantInstall then
+        WriteLn(InstallService(ServiceUser, BoolToStr(ConfigFile <> DefaultSettingsFile, ConfigFile, '')))
+      else
+        WriteLn(UninstallService);
+    except
+      on E: Exception do
+        Fail(E.Message);
+    end;
+    Halt(0);
+  end;
+  if ServiceUser <> '' then
+    Fail('--user goes with --install-service');
+
+  Settings := nil;
   try
     Settings := TSettings.Create(ConfigFile);
   except
     on E: Exception do
-    begin
-      WriteLn('bookmanagerd: ', E.Message);
-      Halt(2);
-    end;
+      Fail(E.Message);
   end;
-  // then: what changes them
-  Changed := False;
-  WantShow := False;
-  WantAvahi := False;
-  ActivationKey := '';
-  SiteLabel := Settings.SiteLabel;
-  try
-    I := 1;
-    while I <= ParamCount do
-    begin
-      Arg := ParamStr(I);
-      if Arg = '--config' then
-        Next
-      else if Arg = '--add-folder' then
-      begin
-        ChangeFolders(Settings, Next, True);
-        Changed := True;
-      end
-      else if Arg = '--remove-folder' then
-      begin
-        ChangeFolders(Settings, Next, False);
-        Changed := True;
-      end
-      else if Arg = '--name' then
-      begin
-        Value := Trim(Next);
-        if Value = '' then
-          raise Exception.Create('--name needs a name');
-        Settings.SetName(Value);
-        WriteLn('named "', Settings.Name, '" (readers paired under another name must pair again)');
-        Changed := True;
-      end
-      // the name readers show it by (delivery 21): nothing depends on it
-      else if Arg = '--nick' then
-      begin
-        Value := Trim(Next);
-        if Value = '' then
-          raise Exception.Create('--nick needs a name (--no-nick takes it away)');
-        Settings.SetNick(Value);
-        WriteLn('readers show it as "', Settings.Nick, '" (its name "', Settings.Name, '" unchanged - pairings stay)');
-        Changed := True;
-      end
-      else if Arg = '--no-nick' then
-      begin
-        Settings.SetNick('');
-        WriteLn('readers show it by its name, "', Settings.Name, '"');
-        Changed := True;
-      end
-      else if Arg = '--port' then
-      begin
-        Value := Next;
-        if (StrToIntDef(Value, 0) < 1) or (StrToIntDef(Value, 0) > 65535) then
-          raise Exception.Create('--port needs a number from 1 to 65535');
-        Settings.SetPort(StrToInt(Value));
-        WriteLn('first port ', Settings.Port);
-        Changed := True;
-      end
-      else if Arg = '--activate' then
-        ActivationKey := Trim(Next)
-      else if Arg = '--label' then
-        SiteLabel := Trim(Next)
-      else if Arg = '--admin-token' then
-      begin
-        Settings.SetAdminToken(NewToken);
-        WriteLn('admin token (type it into the admin program; it is not shown again):');
-        WriteLn(Settings.AdminToken);
-        Changed := True;
-      end
-      else if Arg = '--no-admin-token' then
-      begin
-        Settings.SetAdminToken('');
-        WriteLn('the admin token is taken away');
-        Changed := True;
-      end
-      else if Arg = '--show' then
-        WantShow := True
-      else if Arg = '--avahi' then
-        WantAvahi := True
-      else
-        raise Exception.Create('unknown option ' + Arg + ' (--help lists them)');
-      Inc(I);
-    end;
-    if ActivationKey <> '' then
-    begin
-      WriteLn(Activate(Settings, ActivationKey, SiteLabel));
-      Changed := True;
-    end;
-  except
-    on E: Exception do
-    begin
-      WriteLn('bookmanagerd: ', E.Message);
-      Halt(2);
-    end;
-  end;
+
   if WantAvahi then
   begin
     PrintAvahi(Settings);
     Halt(0);
   end;
-  if WantShow then
-  begin
-    Show(Settings);
-    Halt(0);
-  end;
-  if Changed then
-    Halt(0);
 
-  {$ifdef unix}
-  fpSignal(SIGINT, SignalHandler(@OnSignal));
-  fpSignal(SIGTERM, SignalHandler(@OnSignal));
-  {$endif}
-  {$ifdef windows}
-  SetConsoleCtrlHandler(@OnConsole, True);
-  {$endif}
-  try
-    Serve(Settings);
-  except
-    on E: Exception do
+  // serving
+  if WantServer then
+  begin
+    if HasChange or WantShow or WantStatus then
+      Fail('--server goes alone (with --config): change the settings before, or while it runs');
+    Port := RunningPort(Settings);
+    if Port > 0 then
+      Fail(Format('it is running here already (port %d) - bookmanagerd --status', [Port]));
+    // the command line's token: what tells this server a change while it
+    // runs (delivery 23)
+    Settings.EnsureLocalToken;
+    {$ifdef unix}
+    fpSignal(SIGINT, SignalHandler(@OnSignal));
+    fpSignal(SIGTERM, SignalHandler(@OnSignal));
+    {$endif}
+    {$ifdef windows}
+    SetConsoleCtrlHandler(@OnConsole, True);
+    {$endif}
+    try
+      Serve(Settings);
+    except
+      on E: Exception do
+      begin
+        Log('bookmanagerd: %s', [E.Message]);
+        ExitCode := 1;
+      end;
+    end;
+    // threads still listen: no unit's clean-up, the process just ends
+    Halt(ExitCode);
+  end;
+
+  Port := 0;
+  if HasChange or WantShow or WantStatus then
+  begin
+    Port := RunningPort(Settings);
+    // a server runs here, but with other settings - another user's (the
+    // service's): this user's file would be changed for nothing
+    if (Port = 0) and HasChange and (OtherPort(Settings) > 0) then
     begin
-      Log('bookmanagerd: %s', [E.Message]);
-      ExitCode := 1;
+      if ServiceUser <> '' then
+        Fail(Format('the server running here is %s''s (the service) - its settings are %s''s: sudo -u %s ' +
+          'bookmanagerd ...', [ServiceUser, ServiceUser, ServiceUser]))
+      else
+        Fail('a BookManager runs here with other settings (another user''s, or another --config): run this ' +
+          'as that user, or with its --config');
     end;
   end;
-  // threads still listen: no unit's clean-up, the process just ends
-  Halt(ExitCode);
+
+  if HasChange then
+  begin
+    try
+      if Port > 0 then
+      begin
+        // the server runs here: it is told, and keeps the change itself
+        WriteLn('(the server running here, port ', Port, ', takes it at once)');
+        Config := TJSONObject.Create;
+        try
+          if (Length(Adds) > 0) or (Length(Removes) > 0) then
+          begin
+            Folders := Settings.Folders;
+            for I := 0 to High(Adds) do
+              Folders := FoldersWith(Folders, Adds[I], True);
+            for I := 0 to High(Removes) do
+              Folders := FoldersWith(Folders, Removes[I], False);
+            A := TJSONArray.Create;
+            for I := 0 to High(Folders) do
+              A.Add(Folders[I]);
+            Config.Add('folders', A);
+          end;
+          if NewName <> '' then
+            Config.Add('name', NewName);
+          if NickGiven then
+            Config.Add('nick', NewNick);
+          if CodeArg <> '' then
+            Config.Add('codePairing', CodeArg = 'on');
+          if NewPort > 0 then
+            Config.Add('port', NewPort);
+          if Config.Count > 0 then
+          begin
+            Answer := ControlCall(Settings, Port, 'POST', '/admin/config', Config.AsJSON);
+            try
+              if NewName <> '' then
+                WriteLn('named "', JStr(Answer, 'name'), '" (readers paired under another name must pair again)');
+              if NickGiven then
+                if JStr(Answer, 'nick') <> '' then
+                  WriteLn('readers show it as "', JStr(Answer, 'nick'), '"')
+                else
+                  WriteLn('readers show it by its name, "', JStr(Answer, 'name'), '"');
+              if CodeArg <> '' then
+                WriteLn('pairing by the code: ', BoolToStr(JBool(Answer, 'codePairing', True), 'on', 'off'));
+              if NewPort > 0 then
+                WriteLn('first port ', NewPort, ' from the next start');
+            finally
+              Answer.Free;
+            end;
+          end;
+        finally
+          Config.Free;
+        end;
+        if TokenNew or TokenNone then
+        begin
+          Answer := ControlCall(Settings, Port, 'POST', '/admin/token?new=' + BoolToStr(TokenNew, '1', '0'), '');
+          try
+            if TokenNew then
+            begin
+              WriteLn('admin token (type it into the admin program; it is not shown again):');
+              WriteLn(JStr(Answer, 'token'));
+            end
+            else
+              WriteLn('the admin token is taken away');
+          finally
+            Answer.Free;
+          end;
+        end;
+        if ActivationKey <> '' then
+        begin
+          Value := '/admin/site/activate?key=' + UrlEncode(ActivationKey);
+          if LabelGiven then
+            Value := Value + '&label=' + UrlEncode(SiteLabel);
+          Answer := ControlCall(Settings, Port, 'POST', Value, '', True);
+          try
+            WriteLn('activated - the server is known to the link site; the log says what it said');
+          finally
+            Answer.Free;
+          end;
+        end;
+      end
+      else
+      begin
+        // not running here: the file, as before
+        if (Length(Adds) > 0) or (Length(Removes) > 0) then
+        begin
+          Folders := Settings.Folders;
+          for I := 0 to High(Adds) do
+            Folders := FoldersWith(Folders, Adds[I], True);
+          for I := 0 to High(Removes) do
+            Folders := FoldersWith(Folders, Removes[I], False);
+          Settings.SetFolders(Folders);
+        end;
+        if NewName <> '' then
+        begin
+          Settings.SetName(NewName);
+          WriteLn('named "', Settings.Name, '" (readers paired under another name must pair again)');
+        end;
+        if NickGiven then
+        begin
+          Settings.SetNick(NewNick);
+          if Settings.Nick <> '' then
+            WriteLn('readers show it as "', Settings.Nick, '" (its name "', Settings.Name, '" unchanged)')
+          else
+            WriteLn('readers show it by its name, "', Settings.Name, '"');
+        end;
+        if CodeArg <> '' then
+        begin
+          Settings.SetCodePairing(CodeArg = 'on');
+          WriteLn('pairing by the code: ', CodeArg);
+        end;
+        if NewPort > 0 then
+        begin
+          Settings.SetPort(NewPort);
+          WriteLn('first port ', Settings.Port);
+        end;
+        if TokenNew then
+        begin
+          Settings.SetAdminToken(NewToken);
+          WriteLn('admin token (type it into the admin program; it is not shown again):');
+          WriteLn(Settings.AdminToken);
+        end;
+        if TokenNone then
+        begin
+          Settings.SetAdminToken('');
+          WriteLn('the admin token is taken away');
+        end;
+        if ActivationKey <> '' then
+        begin
+          if not LabelGiven then
+            SiteLabel := Settings.SiteLabel;
+          WriteLn(Activate(Settings, ActivationKey, SiteLabel));
+        end;
+        WriteLn('(not running here: kept for its next start)');
+      end;
+    except
+      on E: Exception do
+        Fail(E.Message);
+    end;
+  end;
+
+  if WantStatus or WantShow then
+  begin
+    if Port > 0 then
+    begin
+      try
+        Answer := ControlCall(Settings, Port, 'GET', '/admin/status', '');
+        try
+          ShowLive(Answer, WantShow);
+        finally
+          Answer.Free;
+        end;
+      except
+        on E: Exception do
+          Fail(E.Message);
+      end;
+    end
+    else
+    begin
+      WriteLn('running    no');
+      if WantShow then
+        Show(Settings);
+    end;
+    if WantStatus then
+    begin
+      if ServiceInstalled then
+        WriteLn('service    installed (systemctl status ', SERVICE_NAME, ')')
+      else
+        WriteLn('service    not installed (sudo bookmanagerd --install-service starts it with the computer)');
+    end;
+  end;
+  Halt(0);
 end.

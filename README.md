@@ -96,20 +96,42 @@ tickets) - books are served without it:
 
 ## Running the server
 
+    bookmanagerd                              what it takes (nothing else)
     bookmanagerd --add-folder D:\Books        serve this folder (and its sub folders)
     bookmanagerd --activate ABCD-EFGH-JKMN    join your account (key from the site)
-    bookmanagerd                              serve until stopped (Ctrl+C)
+    bookmanagerd --server                     serve until stopped (Ctrl+C, SIGTERM)
 
     bookmanagerd --nick "Bedroom server"      the name readers show it by
+    bookmanagerd --status                     whether it runs here, and how it is
 
-`bookmanagerd --help` lists the rest (`--no-nick`, `--name`, `--port`,
-`--label`, `--admin-token`, `--show`, `--config FILE`, `--avahi`).
+`bookmanagerd` alone lists the rest (`--no-nick`, `--code-pairing on|off`,
+`--admin-token`, `--port`, `--name`, `--label`, `--show`, `--config FILE`,
+`--avahi`). An option that changes the settings does it, says so and
+ends - and **when the server runs on the same computer, the running server
+is told and takes the change at once** (delivery 23): the command line
+sends it what the admin program would, with a token of its own kept in the
+settings file (made at the server's start; the server takes it from this
+computer only). Run it as the server's user - the settings are that
+user's. With no server running, the file is changed for its next start.
+`--port` is always for the next start.
+
 `--nick` is the name to change: readers show it, nothing depends on it.
 `--name` changes the server's own name, by which readers other than
-epubunum's Delphi reader keep their pairing. An option that
-changes the settings does it, says so and ends. **Stop a running server
-before changing its settings from the command line** - it would write its
-own over them; while it runs, change them from the admin program.
+epubunum's Delphi reader keep their pairing.
+
+### Started with the computer (Linux)
+
+    sudo bookmanagerd --install-service       as you (sudo's user), or --user NAME
+    sudo bookmanagerd --uninstall-service
+
+`--install-service` writes `/etc/systemd/system/bookmanagerd.service`
+(this program, where it is, with `--server`, as that user, restarted when
+it fails), enables it for the boot and starts it. Then:
+`systemctl status bookmanagerd`, `journalctl -u bookmanagerd -f` (its
+log), `sudo systemctl restart bookmanagerd` after building it again.
+Its settings are that user's own - the same file `bookmanagerd --nick
+...` run as that user changes, while it runs. Windows and macOS: not yet
+(start `bookmanagerd --server` from the system's own start-up).
 
 The settings are one JSON file, `bookmanagerd.json`, in the user's
 configuration folder (`%LOCALAPPDATA%\bookmanagerd\`,
@@ -120,8 +142,9 @@ Windows asks about the firewall the first time: allow private networks.
 The ports are the link's: UDP 47820 (announcements), TCP 47821 or the next
 free up to 47830.
 
-**Raspberry Pi:** `server/bookmanagerd.service` is a systemd unit with the
-steps in its head. For iPhone, iPad and Apple TV readers, which find
+**Raspberry Pi:** `--install-service` above; `server/bookmanagerd.service`
+is the same unit for a user of its own, with the steps in its head. For
+iPhone, iPad and Apple TV readers, which find
 BookManager by Bonjour, `bookmanagerd --avahi` prints an Avahi service
 file:
 

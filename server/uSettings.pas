@@ -14,6 +14,11 @@ interface
 uses
   Classes, SysUtils, Types, SyncObjs, fpjson;
 
+const
+  { The id of the pairing the command line's token gives (delivery 23):
+    bookmanagerd run again with a setting, on the same computer. }
+  LOCAL_CONTROL_ID = 'command-line';
+
 type
   { A program paired with the server. }
   TPairing = record
@@ -64,6 +69,11 @@ type
     { A token typed into the admin program in place of a pairing ('' =
       none). }
     FAdminToken: string;
+    { The command line's token (delivery 23): what bookmanagerd run again
+      with a setting sends the running server - from this computer only.
+      Made at the server's first start, kept in the file (which only its
+      user reads). '' = not made yet. }
+    FLocalToken: string;
     { The folders whose books are served. }
     FFolders: TStringList;
     { Addresses the announcements are also sent to. }
@@ -127,12 +137,18 @@ type
     procedure SetClaimed(AValue: Boolean);
     { The admin token (kept; '' = none). }
     procedure SetAdminToken(const AToken: string);
+    { The command line's token (delivery 23; '' = not made yet). }
+    function LocalToken: string;
+    { The command line's token made when there is none (kept). }
+    procedure EnsureLocalToken;
     { The book folders (kept): empty lines and doubles left out. }
     procedure SetFolders(const AFolders: array of string);
     { The addresses announced to (kept). }
     procedure SetDirect(const AHosts: array of string);
     { Whose token AToken is: False when nobody's. The admin token gives
-      a pairing with the id 'admin-token'. }
+      a pairing with the id 'admin-token'; the command line's token one
+      with the id LOCAL_CONTROL_ID (the server takes it from this computer
+      only). }
     function FindToken(const AToken: string; out APairing: TPairing): Boolean;
     { A call came with AToken: when, from where, and under which name
       ('' = not said). }
@@ -254,6 +270,7 @@ begin
       FSiteLabel := JStr(Root, 'siteLabel');
       FClaimed := JBool(Root, 'claimed', False) and (FSiteKey <> '');
       FAdminToken := Trim(JStr(Root, 'adminToken'));
+      FLocalToken := Trim(JStr(Root, 'localToken'));
       ReadStrings(Root, 'folders', FFolders);
       ReadStrings(Root, 'direct', FDirect);
       A := Root.Find('paired', jtArray);
@@ -335,6 +352,8 @@ begin
     Root.Add('siteLabel', FSiteLabel);
     Root.Add('claimed', FClaimed);
     Root.Add('adminToken', FAdminToken);
+    if FLocalToken <> '' then
+      Root.Add('localToken', FLocalToken);
     Root.Add('folders', StringsJson(FFolders));
     Root.Add('direct', StringsJson(FDirect));
     A := TJSONArray.Create;
@@ -592,6 +611,29 @@ begin
   end;
 end;
 
+function TSettings.LocalToken: string;
+begin
+  FLock.Enter;
+  try
+    Result := FLocalToken;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TSettings.EnsureLocalToken;
+begin
+  FLock.Enter;
+  try
+    if FLocalToken <> '' then
+      Exit;
+    FLocalToken := NewToken;
+    SaveLocked;
+  finally
+    FLock.Leave;
+  end;
+end;
+
 procedure TSettings.SetAdminToken(const AToken: string);
 begin
   FLock.Enter;
@@ -663,6 +705,14 @@ begin
         APairing := FPaired[I];
         Exit(True);
       end;
+    if SameSecret(FLocalToken, AToken) then
+    begin
+      APairing.Id := LOCAL_CONTROL_ID;
+      APairing.Name := 'the command line';
+      APairing.Role := ROLE_ADMIN;
+      APairing.Token := FLocalToken;
+      Exit(True);
+    end;
     if SameSecret(FAdminToken, AToken) then
     begin
       APairing.Id := 'admin-token';

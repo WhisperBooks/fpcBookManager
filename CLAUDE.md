@@ -421,4 +421,50 @@ common/uVersion.pas (22), CLAUDE.md.
   use --nick); --show prints "shown as". Like every option that changes
   the settings: the server stopped first (README).
 
-Last number used: 22
+Delivery 23 (on top of 22): bookmanagerd as a daemon - no arguments list
+the options, --server serves, the command line changes a RUNNING server,
+--install-service / --uninstall-service (systemd). NOT COMPILED. Files:
+server/bookmanagerd.lpr, server/uControl.pas (new), server/uService.pas
+(new), server/uSettings.pas, server/uServer.pas, server/bookmanagerd.service,
+README.md, notes/quirks-pi5.md, common/uVersion.pas (23), CLAUDE.md.
+- The owner (2026-12-04 22:42): "I would like to deamonize the fpc server
+  now. Once converted to a demon bookmanagerd with no arguments should
+  display a list of options available for configuration one of which
+  should be --server which will start daemon-mode. It should be possible
+  to use further config switches to alter the configuration of a running
+  daemon. There should also be system-friendly server auto-start as found
+  with most server applications".
+- NO ARGUMENTS: Usage (was: serve). --server: serves (refused when one
+  runs here already - RunningPort; and alone, with --config). The unit
+  file's ExecStart got --server. THE SYSTEMD UNIT FILES IN USE (by hand)
+  MUST GET --server TOO - or they print the options and end, restarted
+  every 5 s.
+- A RUNNING SERVER CHANGED: settings "localToken" (TSettings.LocalToken /
+  EnsureLocalToken at --server; FindToken -> a pairing LOCAL_CONTROL_ID,
+  role admin, "the command line"; uServer.HandleRequest takes it from a
+  loopback address only - IsLoopback). uControl: RunningPort (/info on
+  127.0.0.1, the settings' port to +9, the same id), ControlCall (the
+  token, 5 s, 30 s for activation; the server's words as EControl). The
+  command line: folders / name / nick / codePairing / port ->
+  POST /admin/config (port: new - from the next start); --admin-token /
+  --no-admin-token -> POST /admin/token?new=1|0 (new); --activate ->
+  /admin/site/activate&label= (label: new). --show / --status ask
+  /admin/status (ShowLive). Not running: the file, as before ("kept for
+  its next start"). New option: --code-pairing on|off.
+- --install-service [--user NAME] (Linux, root, systemd): /etc/systemd/
+  system/bookmanagerd.service - this program (/proc/self/exe) --server
+  [--config], User = NAME or SUDO_USER (never root), Restart=on-failure,
+  ProtectSystem=full, NoNewPrivileges; daemon-reload, enable --now.
+  --uninstall-service: disable --now, the unit removed, daemon-reload.
+  Done BEFORE any settings are read (root's are not the server's). Not
+  Windows / macOS (says so). No fork / pid file: systemd keeps it
+  (Type=simple; its log to the journal - uLog writes to stdout).
+- A change asked as ANOTHER user than the running server's (another
+  bookmanagerd - "headless" - with another id answers here: OtherPort):
+  refused, naming the service's user (uService.ServiceUser reads the
+  unit's User=) - not the file of the wrong user changed.
+- NOT KNOWN until built and run: FPC 3.2.2's RunCommand / TFPHTTPClient /
+  fpReadLink (unit Unix) as used; --install-service on the Pi; a change to
+  the running server.
+
+Last number used: 23

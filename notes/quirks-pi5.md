@@ -26,15 +26,19 @@ The machine: Raspberry Pi 5, Debian 13 (trixie), 64-bit (aarch64), kernel
 
     ./bookmanagerd --add-folder <folder of books>
     ./bookmanagerd --admin-token
-    ./bookmanagerd
+    ./bookmanagerd --server
 
-- An option that changes the settings does it, says so and ends; the last
-  line serves until Ctrl+C.
+- `./bookmanagerd` alone lists what it takes (delivery 23 - it served,
+  before). An option that changes the settings does it, says so and ends;
+  `--server` serves until Ctrl+C. With the server running, the same
+  options change the running server (run as its user).
+- Started with the Pi: `sudo ./bookmanagerd --install-service` (as the
+  user running sudo; `--user NAME` for another) - section 7.
 - `--admin-token` prints a token ONCE. It is typed into the admin
   program. It is a secret: not into a log, a chat or a commit.
 - The settings are `~/.config/bookmanagerd/bookmanagerd.json` of the user
-  that runs the server, readable by that user only. Stop the server
-  before changing them from the command line.
+  that runs the server, readable by that user only. Changed from the
+  command line while it runs, the server is told (delivery 23).
 - The server's first lines say what it is and where:
   `link: "BookManager on <host>" (<id>) at <address>:47821`.
 
@@ -146,10 +150,12 @@ stopped there; build 12.
 
 ## 7. Not done yet on the Pi
 
-- Running at boot: `server/bookmanagerd.service` is a systemd unit with
-  its steps in its head. Not tried. Its user has its own settings file,
-  so the folder, the admin token and the activation are done again as
-  that user - and the Avahi file printed again.
+- Running at boot: `sudo ./bookmanagerd --install-service` (delivery 23)
+  writes and starts a systemd unit running this build with --server as
+  sudo's user - the same settings as before, nothing done again. NOT
+  TRIED. `server/bookmanagerd.service` is the by-hand unit for a user of
+  its own (then the folder, the admin token and the activation are done
+  again as that user, and the Avahi file printed again).
 - Bonjour from the server itself, in place of the Avahi file.
 - The quick stop-and-start that proves 6.1's cure, and build 15 on a Pi
   without `libssl-dev`.

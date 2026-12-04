@@ -401,6 +401,18 @@ begin
   // a reader that hangs up in the middle of an answer is everyday: no line
 end;
 
+{ AAddress is this computer itself (127.x, ::1, an IPv4 loopback written
+  as IPv6). }
+function IsLoopback(const AAddress: string): Boolean;
+var
+  A: string;
+begin
+  A := LowerCase(Trim(AAddress));
+  if Copy(A, 1, 7) = '::ffff:' then
+    Delete(A, 1, 7);
+  Result := (Copy(A, 1, 4) = '127.') or (A = '::1');
+end;
+
 procedure TBookServer.HandleRequest(Sender: TObject; var ARequest: TFPHTTPConnectionRequest;
   var AResponse: TFPHTTPConnectionResponse);
 var
@@ -437,6 +449,12 @@ begin
     if Call.Token = '' then
       Call.Token := QueryValue(Call.Query, 'token');
     Call.Paired := FSettings.FindToken(Call.Token, Call.Who);
+    // the command line's token works from this computer only (delivery 23)
+    if Call.Paired and (Call.Who.Id = LOCAL_CONTROL_ID) and not IsLoopback(Call.From) then
+    begin
+      Log('http: the command line''s token came from %s - refused (this computer only)', [Call.From]);
+      Call.Paired := False;
+    end;
 
     // who it is, and pairing: no token needed
     if Call.Doc = '/info' then
@@ -966,6 +984,14 @@ begin
         Log('admin: %s set the name shown to readers to "%s" (its name "%s" unchanged - readers stay paired)',
           [ACall.Who.Name, FSettings.Nick, FSettings.Name]);
     end;
+    // the first port tried: from the next start (delivery 23 - the command
+    // line's --port with the server running)
+    V := Body.Find('port', jtNumber);
+    if (V <> nil) and (V.AsInteger >= 1) and (V.AsInteger <= 65535) and (V.AsInteger <> FSettings.Port) then
+    begin
+      FSettings.SetPort(V.AsInteger);
+      Log('admin: %s set the first port to %d - used from the next start', [ACall.Who.Name, FSettings.Port]);
+    end;
     V := Body.Find('codePairing', jtBoolean);
     if (V <> nil) and (V.AsBoolean <> FSettings.CodePairing) then
     begin
@@ -1157,12 +1183,36 @@ begin
     Log('pairing: %s paired by its own code', [S]);
     SendJson(AResponse, StatusJson);
   end
+  else if ACall.Doc = '/admin/token' then
+  begin
+    // the admin token made again, or taken away (delivery 23 - the command
+    // line's --admin-token / --no-admin-token with the server running);
+    // the new one is in this answer only
+    O := TJSONObject.Create;
+    O.Add('ok', True);
+    if QueryValue(ACall.Query, 'new') = '1' then
+    begin
+      FSettings.SetAdminToken(NewToken);
+      O.Add('token', FSettings.AdminToken);
+      Log('admin: %s made a new admin token', [ACall.Who.Name]);
+    end
+    else
+    begin
+      FSettings.SetAdminToken('');
+      Log('admin: %s took the admin token away', [ACall.Who.Name]);
+    end;
+    SendJson(AResponse, O);
+  end
   else if ACall.Doc = '/admin/site/activate' then
   begin
     // the one-time key of the site's "Make a key", sent on by the admin
-    // program in place of --activate
+    // program in place of --activate (and by the command line - delivery
+    // 23 - with its --label)
+    S := Trim(QueryValue(ACall.Query, 'label'));
+    if S = '' then
+      S := FSettings.SiteLabel;
     try
-      S := Activate(FSettings, QueryValue(ACall.Query, 'key'), FSettings.SiteLabel);
+      S := Activate(FSettings, QueryValue(ACall.Query, 'key'), S);
     except
       on E: ELinkSite do
       begin
