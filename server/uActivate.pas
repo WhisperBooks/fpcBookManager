@@ -158,11 +158,18 @@ begin
           else
             Log('link site: not reached (%s)', [E.Message]);
         end
-        else
+        else if (E.Status = 401) or (E.Status = 403) then
         begin
+          // the site's own no: it does not know this installation, or no
+          // account has it
           ASettings.SetClaimed(False);
           Log('link site: %s (status %d)', [E.Message, E.Status]);
-        end;
+        end
+        else
+          // anything else is no word about the account (a fault of the
+          // site, too many calls, a page of some network's own in the
+          // site's place): what was true last time stays (delivery 24)
+          Log('link site: %s (status %d) - asked again at the next start', [E.Message, E.Status]);
     end;
   finally
     Site.Free;

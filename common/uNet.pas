@@ -210,6 +210,7 @@ end;
 function ParseAnnouncement(const AText, AHost: string; out APeer: TLinkPeer; out ABye: Boolean): Boolean;
 var
   O: TJSONObject;
+  Number: Int64;
 begin
   Result := False;
   ABye := False;
@@ -223,14 +224,19 @@ begin
     Exit;
   try
     ABye := JBool(O, 'bye', False);
-    APeer.App := JStr(O, 'app');
-    APeer.Name := JStr(O, 'name');
-    APeer.Id := CleanId(JStr(O, 'id'));
-    APeer.Port := JInt(O, 'port', 0);
+    // a stranger's words: one line each, 80 characters (delivery 24)
+    APeer.App := Tidy(JStr(O, 'app'));
+    APeer.Name := Tidy(JStr(O, 'name'));
+    APeer.Id := CleanId(Tidy(JStr(O, 'id')));
+    Number := JInt(O, 'port', 0);
   finally
     O.Free;
   end;
-  Result := (APeer.Id <> '') and (APeer.App <> '') and (APeer.Port >= 0) and (APeer.Port <= 65535);
+  // (checked as the number it is, before it is made any smaller)
+  if (Number < 0) or (Number > 65535) then
+    Exit;
+  APeer.Port := Integer(Number);
+  Result := (APeer.Id <> '') and (APeer.App <> '');
 end;
 
 function PrimaryAddress: string;
@@ -327,9 +333,8 @@ var
   Buffer: array[0..2047] of Char;
   Got, I: Integer;
   Text: string;
-  O: TJSONObject;
   Peer: TLinkPeer;
-  Known: Boolean;
+  Known, Bye: Boolean;
   Until_: QWord;
 begin
   Result := nil;
@@ -362,21 +367,8 @@ begin
       if Got <= 0 then
         Continue;
       SetString(Text, PChar(@Buffer[0]), Got);
-      O := ParseJsonObject(Text);
-      if O = nil then
-        Continue;
-      try
-        if JBool(O, 'bye', False) then
-          Continue;
-        Peer.App := JStr(O, 'app');
-        Peer.Name := JStr(O, 'name');
-        Peer.Id := CleanId(JStr(O, 'id'));
-        Peer.Port := JInt(O, 'port', 0);
-        Peer.Host := NetAddrToStr(From.sin_addr);
-      finally
-        O.Free;
-      end;
-      if (Peer.Id = '') or (Peer.App = '') then
+      // taken apart as the server takes it (delivery 24)
+      if not ParseAnnouncement(Text, NetAddrToStr(From.sin_addr), Peer, Bye) or Bye then
         Continue;
       Known := False;
       for I := 0 to High(Result) do

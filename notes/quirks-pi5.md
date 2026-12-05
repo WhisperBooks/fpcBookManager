@@ -93,6 +93,11 @@ Activate (admin program, Server tab, a key made on the link site; or
 - From build 15 the programs add `.3` to the names tried, so that the
   development package is not needed. NOT SEEN: it wants a Pi without
   `libssl-dev`. If the message comes back there, install the package.
+- From build 24 the site's certificate is checked (its chain against the
+  system's certificate authorities, its name): NOT SEEN on the Pi. It
+  wants the package `ca-certificates` (Pi OS has it). If Activate or
+  "Pair through my account" says **"the link site was not trusted: ..."**
+  the words after it are OpenSSL's reason - send them.
 - Books are served, and readers paired by their code, without any of
   this: OpenSSL is for the link site only.
 

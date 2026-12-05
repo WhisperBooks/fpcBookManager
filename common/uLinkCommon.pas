@@ -59,8 +59,14 @@ const
   install id. }
 function NewLinkId: string;
 
-{ A new token: a GUID's 32 hex digits, lower case. }
+{ A new token: 32 hex digits, lower case - 16 bytes of the system's
+  random source (Unix: /dev/urandom, delivery 24; Windows: a GUID, which
+  is its random source's). }
 function NewToken: string;
+
+{ A name or an id somebody else gave, safe to keep, to show and to log:
+  one line (a control character is a blank), at most 80 characters. }
+function Tidy(const AText: string): string;
 
 { An id as it is kept and compared: lower case, no braces, no blanks
   around it. }
@@ -93,7 +99,9 @@ function ParseJsonObject(const AText: string): TJSONObject;
   string (null). }
 function JStr(AObject: TJSONObject; const AName: string; const ADefault: string = ''): string;
 
-{ A number of a JSON object; ADefault when it is not there. }
+{ A whole number of a JSON object; ADefault when it is not there, is not
+  whole or does not fit (1e30 - delivery 24: such a number of a stranger
+  raised a floating point error on x86). Never raises. }
 function JInt(AObject: TJSONObject; const AName: string; ADefault: Int64 = 0): Int64;
 
 { A boolean of a JSON object; ADefault when it is not there. }
@@ -131,19 +139,75 @@ begin
   Result := CleanId(GUIDToString(G));
 end;
 
-function NewToken: string;
+{$ifdef unix}
+{ ACount bytes of the system's random source into ABuffer. Raises when it
+  cannot be read: a secret is never made of anything else (off Linux,
+  Free Pascal 3.2.2's CreateGUID falls back on Random - delivery 24). }
+procedure SystemRandom(out ABuffer; ACount: Integer);
+var
+  F: TFileStream;
 begin
+  try
+    F := TFileStream.Create('/dev/urandom', fmOpenRead or fmShareDenyNone);
+    try
+      F.ReadBuffer(ABuffer, ACount);
+    finally
+      F.Free;
+    end;
+  except
+    on E: Exception do
+      raise Exception.Create('no random bytes could be read (/dev/urandom): ' + E.Message);
+  end;
+end;
+{$endif}
+
+function NewToken: string;
+{$ifdef unix}
+var
+  B: array[0..15] of Byte;
+  I: Integer;
+{$endif}
+begin
+  {$ifdef unix}
+  SystemRandom(B, SizeOf(B));
+  Result := '';
+  for I := Low(B) to High(B) do
+    Result := Result + LowerCase(IntToHex(B[I], 2));
+  {$else}
   Result := StringReplace(NewLinkId, '-', '', [rfReplaceAll]);
+  {$endif}
+end;
+
+function Tidy(const AText: string): string;
+var
+  I: Integer;
+begin
+  Result := Trim(AText);
+  for I := 1 to Length(Result) do
+    if Result[I] < ' ' then
+      Result[I] := ' ';
+  if Length(Result) > 80 then
+    SetLength(Result, 80);
 end;
 
 function NewPairCode: string;
+{$ifdef unix}
+var
+  N: LongWord;
+{$else}
 var
   G: TGUID;
+{$endif}
 begin
+  {$ifdef unix}
+  SystemRandom(N, SizeOf(N));
+  Result := Format('%.6d', [Integer(N mod 1000000)]);
+  {$else}
   if CreateGUID(G) <> 0 then
     raise Exception.Create('no code could be made');
   // the first 32 bits of a random GUID are all random
   Result := Format('%.6d', [Integer(G.D1 mod 1000000)]);
+  {$endif}
 end;
 
 function SameSecret(const A, B: string): Boolean;
@@ -256,13 +320,28 @@ end;
 function JInt(AObject: TJSONObject; const AName: string; ADefault: Int64): Int64;
 var
   V: TJSONData;
+  F: Double;
 begin
   Result := ADefault;
   if AObject = nil then
     Exit;
   V := AObject.Find(AName, jtNumber);
-  if V <> nil then
-    Result := V.AsInt64;
+  if not (V is TJSONNumber) then
+    Exit;
+  case TJSONNumber(V).NumberType of
+    ntInteger, ntInt64:
+      Result := V.AsInt64;
+    ntQWord:
+      if V.AsQWord <= QWord(High(Int64)) then
+        Result := Int64(V.AsQWord);
+    ntFloat:
+      begin
+        // never rounded before it is known to fit
+        F := V.AsFloat;
+        if (F >= -9.0e15) and (F <= 9.0e15) and (Frac(F) = 0) then
+          Result := Trunc(F);
+      end;
+  end;
 end;
 
 function JBool(AObject: TJSONObject; const AName: string; ADefault: Boolean): Boolean;

@@ -22,6 +22,9 @@ const
   LIBRARY_SECONDS = 15;
   { Sub folders are followed this deep. }
   LIBRARY_DEPTH = 24;
+  { Totals has the folders looked through again, behind its answer, when
+    the list is this many seconds old. }
+  TOTALS_SECONDS = 60;
 
 type
   { The books. }
@@ -41,8 +44,16 @@ type
     FCount: Integer;
     { Their bytes. }
     FBytes: Int64;
+    { Counts the calls of SetFolders: a look begun before one is not
+      kept after it. }
+    FGeneration: Integer;
+    { A look for Totals is on its way in a thread of its own. }
+    FRefreshing: Boolean;
     { Looks through the folders and keeps the list. }
     procedure Scan;
+    { One look. False, and nothing kept, when the folders were set while
+      it went on - unless AKeep. }
+    function ScanOnce(AKeep: Boolean): Boolean;
   public
     { No folders yet. }
     constructor Create;
@@ -58,8 +69,11 @@ type
     { Whether APath is a book that may be read: an .epub that exists in
       one of the folders or their sub folders. }
     function MayGet(const APath: string): Boolean;
-    { How many books the last list had, and their bytes; the folders are
-      looked through first when the list is old. }
+    { How many books the last list had, and their bytes - at once: the
+      folders are looked through first only when there is no list (the
+      start, SetFolders); an old list is made again in a thread of its
+      own, for the next call (delivery 24: the admin program asks every
+      2 s and waits 4). }
     procedure Totals(out ACount: Integer; out ABytes: Int64);
   end;
 
@@ -182,6 +196,47 @@ begin
   {$endif}
 end;
 
+type
+  { One look through the folders behind Totals' back (freed when done). }
+  TRefreshThread = class(TThread)
+  private
+    { Whose books. }
+    FOwner: TLibrary;
+  protected
+    { Looks. }
+    procedure Execute; override;
+  public
+    { Starts looking through AOwner's folders. }
+    constructor Create(AOwner: TLibrary);
+  end;
+
+constructor TRefreshThread.Create(AOwner: TLibrary);
+begin
+  FOwner := AOwner;
+  inherited Create(True);
+  FreeOnTerminate := True;
+  Start;
+end;
+
+procedure TRefreshThread.Execute;
+begin
+  try
+    try
+      FOwner.BooksJson;
+    except
+      on E: Exception do
+        Log('library: %s', [E.Message]);
+    end;
+  finally
+    FOwner.FLock.Enter;
+    try
+      FOwner.FRefreshing := False;
+    finally
+      FOwner.FLock.Leave;
+    end;
+  end;
+end;
+
 { TLibrary }
 
 constructor TLibrary.Create;
@@ -205,6 +260,7 @@ begin
   try
     FFolders := Copy(AFolders);
     FList := '';
+    Inc(FGeneration);
   finally
     FLock.Leave;
   end;
@@ -222,6 +278,17 @@ end;
 
 procedure TLibrary.Scan;
 var
+  Turn: Integer;
+begin
+  // a look the folders were set under is made again; the third is kept
+  // whatever happened (somebody waits for a list)
+  for Turn := 1 to 3 do
+    if ScanOnce(Turn = 3) then
+      Break;
+end;
+
+function TLibrary.ScanOnce(AKeep: Boolean): Boolean;
+var
   Root: TJSONObject;
   Books: TJSONArray;
   Seen: TStringList;
@@ -229,7 +296,7 @@ var
   Count: Integer;
   Bytes: Int64;
   Text, Top: string;
-  I: Integer;
+  I, Generation: Integer;
 
   { The books of ADir and, ADepth levels further, of its sub folders. }
   procedure Walk(const ADir: string; ADepth: Integer);
@@ -290,7 +357,13 @@ var
   end;
 
 begin
-  List := Folders;
+  FLock.Enter;
+  try
+    List := Copy(FFolders);
+    Generation := FGeneration;
+  finally
+    FLock.Leave;
+  end;
   Count := 0;
   Bytes := 0;
   Root := TJSONObject.Create;
@@ -324,10 +397,15 @@ begin
   end;
   FLock.Enter;
   try
-    FList := Text;
-    FListAt := Now;
-    FCount := Count;
-    FBytes := Bytes;
+    // the folders were set meanwhile: this is the list of the old ones
+    Result := AKeep or (Generation = FGeneration);
+    if Result then
+    begin
+      FList := Text;
+      FListAt := Now;
+      FCount := Count;
+      FBytes := Bytes;
+    end;
   finally
     FLock.Leave;
   end;
@@ -387,9 +465,36 @@ begin
 end;
 
 procedure TLibrary.Totals(out ACount: Integer; out ABytes: Int64);
+var
+  None, Old: Boolean;
 begin
-  // the list is made again when it is old
-  BooksJson;
+  Old := False;
+  FLock.Enter;
+  try
+    None := FList = '';
+    if not None and not FRefreshing and (SecondsBetween(Now, FListAt) >= TOTALS_SECONDS) then
+    begin
+      Old := True;
+      FRefreshing := True;
+    end;
+  finally
+    FLock.Leave;
+  end;
+  if None then
+    // no list yet (the start, the folders just set, a rescan): now
+    BooksJson
+  else if Old then
+    try
+      TRefreshThread.Create(Self);
+    except
+      // no thread to be had: asked for again next time
+      FLock.Enter;
+      try
+        FRefreshing := False;
+      finally
+        FLock.Leave;
+      end;
+    end;
   FLock.Enter;
   try
     ACount := FCount;

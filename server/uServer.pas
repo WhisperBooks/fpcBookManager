@@ -13,7 +13,8 @@
   - everything else: a token (X-Link-Token, or token= in the address).
   - /admin/...: a token whose pairing has the role "admin" - a ticket of
     the link site handed over by an installation called BookManagerAdmin
-    of the same account, or the settings' admin token.
+    of the same account, or the settings' admin token. In X-Link-Token
+    only: an address is kept and shown in too many places (delivery 24).
 
   PAIRING WITHOUT A SCREEN
   - a reader that shows a code (most of them): uReaders - the server asks
@@ -57,6 +58,15 @@ type
     Who: TPairing;
   end;
 
+  { The tickets of one address the link site refused in the minute
+    counted. }
+  TTicketFrom = record
+    { The address. }
+    From: string;
+    { How many. }
+    Wrong: Integer;
+  end;
+
   { The HTTP server. }
   TBookServer = class
   private
@@ -94,8 +104,13 @@ type
     FPairBurnt: Integer;
     { The minute the refused tickets are counted in began then. }
     FTicketSince: TDateTime;
-    { Tickets refused in it. }
+    { Tickets refused in it, whoever sent them. }
     FTicketWrong: Integer;
+    { ... and by the address they came from. }
+    FTicketFrom: array of TTicketFrom;
+    { The tickets of AFrom refused in the minute counted - one more when
+      AAdd; the lock is held. }
+    function TicketWrongOf(const AFrom: string; AAdd: Boolean): Integer;
     { fphttpserver's event: a request. }
     procedure HandleRequest(Sender: TObject; var ARequest: TFPHTTPConnectionRequest;
       var AResponse: TFPHTTPConnectionResponse);
@@ -146,6 +161,14 @@ implementation
 
 uses
   DateUtils, Math, Types, httpprotocol, uLinkCommon, uLinkSite, uNet, uLog, uVersion, uActivate;
+
+const
+  { Tickets refused in a minute, whoever sent them, before none is looked
+    at: each one looked at is a call to the link site. One address has
+    LINK_TICKET_TRIES of them. }
+  TICKET_TRIES_ALL = 30;
+  { Addresses the refused tickets are counted for apart. }
+  TICKET_ADDRESSES = 64;
 
 // "Parameter not used" (5024) is off from here: fphttpserver's events and
 // TStream's methods have their parameters whether they are read or not.
@@ -329,20 +352,6 @@ begin
   end;
 end;
 
-{ A name or an id a caller gave, safe to keep and to show: one line, at
-  most 80 characters. }
-function Tidy(const AText: string): string;
-var
-  I: Integer;
-begin
-  Result := Trim(AText);
-  for I := 1 to Length(Result) do
-    if Result[I] < ' ' then
-      Result[I] := ' ';
-  if Length(Result) > 80 then
-    SetLength(Result, 80);
-end;
-
 { TBookServer }
 
 constructor TBookServer.Create(ASettings: TSettings; ALibrary: TLibrary; AReaders: TReaders);
@@ -445,8 +454,10 @@ begin
     Call.Range := ARequest.GetFieldByName('Range');
     Call.ClientName := Tidy(UrlDecode(ARequest.GetFieldByName('X-Link-Client')));
     Call.Token := Trim(ARequest.GetFieldByName('X-Link-Token'));
-    // a player sets no headers: its address carries the token (/slice)
-    if Call.Token = '' then
+    // a player sets no headers: its address carries the token (/slice).
+    // Never for /admin/: the token that manages the server is not written
+    // into addresses (delivery 24)
+    if (Call.Token = '') and (Copy(Call.Doc, 1, 7) <> '/admin/') then
       Call.Token := QueryValue(Call.Query, 'token');
     Call.Paired := FSettings.FindToken(Call.Token, Call.Who);
     // the command line's token works from this computer only (delivery 23)
@@ -577,6 +588,10 @@ begin
   Wait := 0;
   FLock.Enter;
   try
+    // a wait long over is forgotten: the next wrong codes begin at 30 s
+    // again (delivery 24 - it only ever grew until a reader paired)
+    if (FPairBurnt > 0) and (Now > IncSecond(FPairBlockedUntil, LINK_PAIR_WAIT_MAX)) then
+      FPairBurnt := 0;
     Blocked := Now < FPairBlockedUntil;
     if Blocked then
       Wait := SecondsBetween(FPairBlockedUntil, Now) + 1
@@ -611,12 +626,21 @@ end;
 procedure TBookServer.DoPairConfirm(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
 var
   Client, Code, Why, Name, Token: string;
+  Wait: Int64;
   O: TJSONObject;
 begin
+  // turned off while a code was still good: off
+  if not FSettings.CodePairing then
+  begin
+    SendError(AResponse, 403, 'this ' + APP_SERVER +
+      ' has no screen and pairs through link.epubunum.com only');
+    Exit;
+  end;
   Client := CleanId(Tidy(QueryValue(ACall.Query, 'client')));
   Code := Trim(QueryValue(ACall.Query, 'code'));
   Why := '';
   Name := '';
+  Wait := 0;
   FLock.Enter;
   try
     if FPairRefused then
@@ -636,8 +660,8 @@ begin
         // the next code waits: 30 s, 1 min, 2 min ... an hour
         if FPairBurnt < 16 then
           Inc(FPairBurnt);
-        FPairBlockedUntil := IncSecond(Now,
-          Min(Int64(LINK_PAIR_WAIT) shl (FPairBurnt - 1), Int64(LINK_PAIR_WAIT_MAX)));
+        Wait := Min(Int64(LINK_PAIR_WAIT) shl (FPairBurnt - 1), Int64(LINK_PAIR_WAIT_MAX));
+        FPairBlockedUntil := IncSecond(Now, Wait);
         Why := 'wrong code five times: ask again';
       end;
     end
@@ -655,6 +679,10 @@ begin
   if Why <> '' then
   begin
     Log('pairing: refused (%s) for %s', [Why, ACall.From]);
+    // once a wait, not once a call: the owner's way out of it
+    if Wait > 0 then
+      Log('pairing: no code is offered for %d s - pairing by the code turned off and on again (the admin ' +
+        'program, or --code-pairing) ends the wait', [Wait]);
     SendError(AResponse, 403, Why);
     Exit;
   end;
@@ -672,6 +700,28 @@ begin
   SendJson(AResponse, O);
 end;
 
+function TBookServer.TicketWrongOf(const AFrom: string; AAdd: Boolean): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to High(FTicketFrom) do
+    if FTicketFrom[I].From = AFrom then
+    begin
+      if AAdd then
+        Inc(FTicketFrom[I].Wrong);
+      Exit(FTicketFrom[I].Wrong);
+    end;
+  // (more addresses than are counted apart: the count of all holds them)
+  if AAdd and (Length(FTicketFrom) < TICKET_ADDRESSES) then
+  begin
+    SetLength(FTicketFrom, Length(FTicketFrom) + 1);
+    FTicketFrom[High(FTicketFrom)].From := AFrom;
+    FTicketFrom[High(FTicketFrom)].Wrong := 1;
+    Result := 1;
+  end;
+end;
+
 procedure TBookServer.DoPairTicket(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
 var
   Ticket, Why, Name, Role, Token: string;
@@ -686,15 +736,25 @@ begin
     Exit;
   end;
   Ticket := Trim(QueryValue(ACall.Query, 'ticket'));
-  // each ticket looked at is a call to the site: not without end
+  // what the site's tickets look like: nothing else is sent to it - and
+  // what is not sent counts for nothing (delivery 24: five lines of
+  // anything a minute kept everybody's tickets out)
+  if Length(Ticket) <> 64 then
+  begin
+    SendError(AResponse, 403, 'the ticket is not good');
+    Exit;
+  end;
+  // each ticket looked at is a call to the site: not without end - five
+  // refused a minute for one address, TICKET_TRIES_ALL for all of them
   FLock.Enter;
   try
     if SecondsBetween(Now, FTicketSince) >= 60 then
     begin
       FTicketSince := Now;
       FTicketWrong := 0;
+      SetLength(FTicketFrom, 0);
     end;
-    Ended := FTicketWrong >= LINK_TICKET_TRIES;
+    Ended := (FTicketWrong >= TICKET_TRIES_ALL) or (TicketWrongOf(ACall.From, False) >= LINK_TICKET_TRIES);
   finally
     FLock.Leave;
   end;
@@ -709,27 +769,24 @@ begin
   Install.App := '';
   Install.Title := '';
   Install.Os := '';
-  // what the site's tickets look like: nothing else is sent to it
-  if (Length(Ticket) = 64) then
-  begin
-    Site := TLinkSite.Create(APP_SERVER, FSettings.Id, FSettings.SiteKey, FSettings.SiteUrl);
+  Site := TLinkSite.Create(APP_SERVER, FSettings.Id, FSettings.SiteKey, FSettings.SiteUrl);
+  try
     try
-      try
-        Install := Site.Check(Ticket);
-        Good := Install.InstallId <> '';
-      except
-        on E: Exception do
-          Why := E.Message;
-      end;
-    finally
-      Site.Free;
+      Install := Site.Check(Ticket);
+      Good := Install.InstallId <> '';
+    except
+      on E: Exception do
+        Why := E.Message;
     end;
+  finally
+    Site.Free;
   end;
   if not Good then
   begin
     FLock.Enter;
     try
       Inc(FTicketWrong);
+      TicketWrongOf(ACall.From, True);
     finally
       FLock.Leave;
     end;
@@ -996,6 +1053,17 @@ begin
     if (V <> nil) and (V.AsBoolean <> FSettings.CodePairing) then
     begin
       FSettings.SetCodePairing(V.AsBoolean);
+      // the switch is also the owner's way out of a wait that wrong codes
+      // of somebody on the network made: a code offered ends, and so do
+      // the wait and its doubling (delivery 24)
+      FLock.Enter;
+      try
+        FPairCode := '';
+        FPairBlockedUntil := 0;
+        FPairBurnt := 0;
+      finally
+        FLock.Leave;
+      end;
       Log('admin: %s set pairing by the code to %s', [ACall.Who.Name, BoolToStr(V.AsBoolean, 'on', 'off')]);
     end;
     if Strings('folders') then

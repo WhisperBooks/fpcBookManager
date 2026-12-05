@@ -467,4 +467,65 @@ README.md, notes/quirks-pi5.md, common/uVersion.pas (23), CLAUDE.md.
   fpReadLink (unit Unix) as used; --install-service on the Pi; a change to
   the running server.
 
-Last number used: 23
+Delivery 24 (on top of 23): the eleven findings of a code review (the
+owner, 2026-12-05: "code review", then "fix 1-11"). NOT COMPILED - on
+either system. Files: common/uLinkCommon.pas, common/uLinkSite.pas,
+common/uNet.pas, common/uVersion.pas (24), server/uActivate.pas,
+server/uLibrary.pas, server/uReaders.pas, server/uServer.pas,
+server/uSettings.pas, server/bookmanagerd.lpr, README.md,
+notes/Admin-protocol.md, notes/quirks-pi5.md, CLAUDE.md.
+1. THE LINK SITE'S CERTIFICATE IS CHECKED (uLinkSite.SitePost). FPC
+   3.2.2 checks none, and /pair/ticket takes the role admin from the
+   site's answer. Windows: WinHTTP (declared here, winhttp.dll) in place
+   of fphttpclient + OpenSSL - the DLLs beside the programs are no
+   longer used. Unix: TSiteSocket (a TOpenSSLSocketHandler given to the
+   client by OnGetSocketHandler) checks after the handshake, before the
+   request: X509_verify_cert with the default paths, X509_check_host -
+   looked up by name in openssl's SSLLibHandle / SSLUtilHandle.
+   THE RISKIEST CHANGE HERE; see "not known" below.
+2. Settings: one rename in place of delete-then-rename (Unix rename,
+   Windows MoveFileExW); a .tmp left beside no file is taken at start.
+10. ... and the temp file is made 0600 and fsync'd, not chmod'ed after.
+3. JInt never raises (a float that does not fit gave EInvalidOp on x86
+   and ended TReaders' thread - one datagram); the thread's loop has its
+   own try / except; ListenForPeers uses ParseAnnouncement.
+4. A reader's code goes only to the host and port it was asked at
+   (TReaders.FAsked, 5 minutes); an id heard from another address while
+   the first is heard is not taken; goodbyes only from that address; 64
+   readers at most; a reader's token of 16 characters at least.
+5. TLibrary.Totals no longer looks through the folders unless there is
+   no list; a list older than 60 s is made again in a thread
+   (TRefreshThread). A look the folders were set under is not kept
+   (FGeneration).
+6. bookmanagerd.lpr: uService.ServiceUser was hidden by the program's
+   own variable ServiceUser.
+7. AskClaimed takes "no account" only from the site's 401 / 403.
+8. /pair/ticket: a ticket not 64 long is not counted; refused tickets
+   are counted by address (5 a minute) and for all (30). The code: the
+   doubling is forgotten an hour after a wait ended; a CHANGE of
+   codePairing ends the code and the wait (the owner's way out, logged
+   when a wait begins); /pair/confirm is 403 while it is off.
+9. Unix: tokens and codes from /dev/urandom (off Linux CreateGUID may be
+   Random's). Windows as before.
+11. Tidy is uLinkCommon's and is used on announcements; /admin/ takes
+   the token from X-Link-Token only. NOT changed: /book with an offset
+   past the end still answers from 0 (X-Link-Offset says so) - that is
+   the link as the Delphi BookManager speaks it, and a change to it is
+   epubunum's to make first.
+- NOT KNOWN until built and run - ask for the compiler's messages first:
+  - Unix, uLinkSite: that FPC 3.2.2 has, as written, TFPHTTPClient's
+    OnGetSocketHandler (Sender; const UseSSL: Boolean; out AHandler:
+    TSocketHandler), TOpenSSLSocketHandler.Connect to override and its
+    SSL property with TSSL.SSL, and openssl's SSLLibHandle /
+    SSLUtilHandle in its interface - all from memory. And that a
+    handler's Connect answering False raises in the client (if it did
+    not, SitePost still refuses the answer - Gate.Checked).
+  - Windows: the WinHTTP declarations (written from the C headers).
+  - TFileStream.Create(name, fmCreate, &600) and fpFsync as used.
+  - TO SEE: Activate, or "Pair through my account", works as before on
+    both systems; with "siteUrl" set to https://self-signed.badssl.com
+    or https://wrong.host.badssl.com the call says "the link site was
+    not trusted: ...".
+- THE PI RUNS BUILD 13 still, as far as known: this brings 14 - 23 too.
+
+Last number used: 24

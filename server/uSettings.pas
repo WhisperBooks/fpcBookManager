@@ -1,10 +1,12 @@
 (* The server's settings: who it is, its book folders, its place at the
   link site and the programs paired with it - one JSON file, written
-  whole and put in place by a rename each time something changes.
+  whole beside itself and put in place by ONE rename each time something
+  changes (delivery 24: never deleted first - a power cut between the two
+  left no settings, and the next start made a new server of it).
 
-  The file holds secrets (the link site's key, the tokens): on Linux it
-  is made readable by its owner only. Every method may be called from any
-  thread. *)
+  The file holds secrets (the link site's key, the tokens): on Unix it
+  is made readable by its owner only, from its first byte. Every method
+  may be called from any thread. *)
 unit uSettings;
 
 {$mode objfpc}{$H+}
@@ -183,6 +185,17 @@ const
   { The text a time is kept as. }
   STAMP = 'yyyy"-"mm"-"dd"T"hh":"nn":"ss"Z"';
 
+{$ifdef windows}
+{ kernel32's MoveFileExW, under a name of its own: a rename that takes
+  the place of the file there. }
+function WinMoveFileEx(AFrom, ATo: PWideChar; AFlags: LongWord): LongBool; stdcall;
+  external 'kernel32' name 'MoveFileExW';
+
+const
+  { MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH. }
+  WIN_MOVE_OVER = 1 or 8;
+{$endif}
+
 function DefaultSettingsFile: string;
 begin
   Result := IncludeTrailingPathDelimiter(GetAppConfigDir(False)) + 'bookmanagerd.json';
@@ -243,6 +256,10 @@ begin
   FPort := LINK_HTTP_PORT;
   FCodePairing := True;
   Root := nil;
+  // a build before 24 deleted the file before it renamed the new one: a
+  // new one left beside nothing is the settings
+  if not FileExists(FFileName) and FileExists(FFileName + '.tmp') then
+    RenameFile(FFileName + '.tmp', FFileName);
   if FileExists(FFileName) then
   begin
     L := TStringList.Create;
@@ -334,12 +351,15 @@ procedure TSettings.SaveLocked;
 var
   Root, O: TJSONObject;
   A: TJSONArray;
-  L: TStringList;
+  F: TFileStream;
   I: Integer;
-  Temp: string;
+  Temp, Whole: string;
+  Moved: Boolean;
+  {$ifdef windows}
+  WideFrom, WideTo: UnicodeString;
+  {$endif}
 begin
   Root := TJSONObject.Create;
-  L := TStringList.Create;
   try
     Root.Add('id', FId);
     Root.Add('name', FName);
@@ -369,21 +389,40 @@ begin
       O.Add('how', FPaired[I].How);
       A.Add(O);
     end;
-    L.Text := Root.FormatJSON;
+    Whole := Root.FormatJSON + LineEnding;
     ForceDirectories(ExtractFilePath(FFileName));
     // written beside the file and put in its place whole
     Temp := FFileName + '.tmp';
-    L.SaveToFile(Temp);
+    // (one left over may be anybody's to read: made anew)
+    DeleteFile(Temp);
+    // its owner only from its making (Unix): the key and the tokens are
+    // in it
+    F := TFileStream.Create(Temp, fmCreate, &600);
+    try
+      F.WriteBuffer(Whole[1], Length(Whole));
+      {$ifdef unix}
+      // on the card before it takes the old file's place
+      fpFsync(F.Handle);
+      {$endif}
+    finally
+      F.Free;
+    end;
     {$ifdef unix}
-    // its owner only: the key and the tokens are in it
     fpChmod(Temp, &600);
+    // rename(2) puts it in the old file's place in one step
+    Moved := RenameFile(Temp, FFileName);
+    {$else}
+    {$ifdef windows}
+    WideFrom := UTF8Decode(Temp);
+    WideTo := UTF8Decode(FFileName);
+    Moved := WinMoveFileEx(PWideChar(WideFrom), PWideChar(WideTo), WIN_MOVE_OVER);
+    {$else}
+    Moved := (not FileExists(FFileName) or DeleteFile(FFileName)) and RenameFile(Temp, FFileName);
     {$endif}
-    if FileExists(FFileName) and not DeleteFile(FFileName) then
-      raise Exception.CreateFmt('the settings could not be written to %s', [FFileName]);
-    if not RenameFile(Temp, FFileName) then
+    {$endif}
+    if not Moved then
       raise Exception.CreateFmt('the settings could not be written to %s', [FFileName]);
   finally
-    L.Free;
     Root.Free;
   end;
 end;

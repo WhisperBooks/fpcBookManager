@@ -85,14 +85,19 @@ dash at its first dot. With fpcupdeluxe, lazbuild is in its `lazarus`
 folder and wants its configuration named:
 `<fpcupdeluxe>\lazarus\lazbuild.exe --pcp=<fpcupdeluxe>\config_lazarus BookManagerAdmin.lpi`.
 
-**OpenSSL** is needed for the calls to the link site only (activation,
-tickets) - books are served without it:
+**HTTPS** is for the calls to the link site only (activation, tickets) -
+books are served without it. The site's certificate is checked (delivery
+24): what the site says makes a pairing that manages the server, so its
+answer is taken only when the certificate is good and the site's own.
 
-- Windows: the OpenSSL DLLs beside the programs. Free Pascal 3.2.2 loads
-  OpenSSL 1.1 (`libssl-1_1-x64.dll`, `libcrypto-1_1-x64.dll`).
-- Linux / Raspberry Pi OS: the system's, OpenSSL 3 (`libssl.so.3`)
+- Windows: WinHTTP, the system's own - nothing to put beside the
+  programs (the OpenSSL DLLs of the builds before 24 are no longer used).
+- Linux / Raspberry Pi OS: the system's OpenSSL, 3 (`libssl.so.3`)
   included. Free Pascal 3.2.2 does not look for that name by itself; the
-  programs add it. Seen working on a Pi 5 with Debian 13 and OpenSSL 3.5.
+  programs add it. Seen working on a Pi 5 with Debian 13 and OpenSSL 3.5
+  (before the certificate was checked). The check wants OpenSSL 1.0.2 or
+  later and the system's certificate authorities (the package
+  `ca-certificates`).
 
 ## Running the server
 
@@ -136,7 +141,9 @@ Its settings are that user's own - the same file `bookmanagerd --nick
 The settings are one JSON file, `bookmanagerd.json`, in the user's
 configuration folder (`%LOCALAPPDATA%\bookmanagerd\`,
 `~/.config/bookmanagerd/`). It holds the link site's key and the tokens:
-on Linux it is readable by its owner only.
+on Linux it is readable by its owner only. Each change is written beside
+the file and takes its place by one rename - a power cut leaves the old
+settings or the new, never none (delivery 24).
 
 Windows asks about the firewall the first time: allow private networks.
 The ports are the link's: UDP 47820 (announcements), TCP 47821 or the next

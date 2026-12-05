@@ -32,6 +32,11 @@ uses
 const
   { How long a reader may take to be reached, and to answer, ms. }
   READER_TIMEOUT = 5000;
+  { Most readers kept at a time: announcements are anybody's to send. }
+  READERS_MOST = 64;
+  { The shortest token of a reader that is kept (theirs are a GUID's 32
+    or 36 characters). }
+  READER_TOKEN_LEAST = 16;
 
 type
   { A call to a reader that did not work: its own words, or what went
@@ -68,10 +73,15 @@ type
     FList: array of TReaderHeard;
     { Whether the port is listened on. }
     FListening: Boolean;
+    { The reader last asked to pair, where it was then (Id '' = none):
+      its code goes there and nowhere else (delivery 24). }
+    FAsked: TLinkPeer;
+    { When it was asked. }
+    FAskedAt: TDateTime;
     { A reader announced itself. }
     procedure Heard(const APeer: TLinkPeer);
-    { A reader said goodbye. }
-    procedure Gone(const AId: string);
+    { A reader said goodbye - from the address it is heard at. }
+    procedure Gone(const APeer: TLinkPeer);
     { Those not heard for LINK_GONE_SECONDS go; the lock is held. }
     procedure Prune;
     { POSTs to APath of APeer's own server: its answer (the caller frees
@@ -160,19 +170,23 @@ begin
       Exit;
     end;
     while not Terminated do
-    begin
-      if not Listener.Receive(Text, Host) then
-        Continue;
-      if not ParseAnnouncement(Text, Host, Peer, Bye) then
-        Continue;
-      // readers only - and never this server's own announcement
-      if (Peer.App <> APP_READER) or (Peer.Id = FSettings.Id) then
-        Continue;
-      if Bye or (Peer.Port = 0) then
-        Gone(Peer.Id)
-      else
-        Heard(Peer);
-    end;
+      try
+        if not Listener.Receive(Text, Host) then
+          Continue;
+        if not ParseAnnouncement(Text, Host, Peer, Bye) then
+          Continue;
+        // readers only - and never this server's own announcement
+        if (Peer.App <> APP_READER) or (Peer.Id = FSettings.Id) then
+          Continue;
+        if Bye or (Peer.Port = 0) then
+          Gone(Peer)
+        else
+          Heard(Peer);
+      except
+        // whatever a datagram held, the listening goes on (delivery 24:
+        // anybody on the network sends them) - and no line: one a
+        // datagram would fill the log
+      end;
   finally
     Listener.Free;
   end;
@@ -190,12 +204,21 @@ begin
     for I := 0 to High(FList) do
       if FList[I].Peer.Id = APeer.Id then
       begin
-        FList[I].Peer := APeer;
-        FList[I].Seen := Now;
+        // the same id from ANOTHER address while this one is still
+        // heard is not taken: an id is anybody's to say, and the code
+        // typed would go to whoever said it last (delivery 24). A reader
+        // that moved is heard again once the old address is gone
+        if FList[I].Peer.Host = APeer.Host then
+        begin
+          FList[I].Peer := APeer;
+          FList[I].Seen := Now;
+        end;
         Known := True;
         Break;
       end;
-    if not Known then
+    if not Known and (Length(FList) >= READERS_MOST) then
+      Known := True
+    else if not Known then
     begin
       SetLength(FList, Length(FList) + 1);
       FList[High(FList)].Peer := APeer;
@@ -208,14 +231,14 @@ begin
     Log('readers: "%s" has its link panel open at %s:%d', [APeer.Name, APeer.Host, APeer.Port]);
 end;
 
-procedure TReaders.Gone(const AId: string);
+procedure TReaders.Gone(const APeer: TLinkPeer);
 var
   I, K: Integer;
 begin
   FLock.Enter;
   try
     for I := High(FList) downto 0 do
-      if FList[I].Peer.Id = AId then
+      if (FList[I].Peer.Id = APeer.Id) and (FList[I].Peer.Host = APeer.Host) then
       begin
         for K := I to High(FList) - 1 do
           FList[K] := FList[K + 1];
@@ -341,17 +364,40 @@ begin
   // client = the name, as every BookManager sends it; id = what a reader
   // should keep the token under
   Post(Peer, '/pair?client=' + UrlEncode(FSettings.Name) + '&id=' + UrlEncode(FSettings.Id)).Free;
+  // where it was asked: its code goes there only
+  FLock.Enter;
+  try
+    FAsked := Peer;
+    FAskedAt := Now;
+  finally
+    FLock.Leave;
+  end;
 end;
 
 function TReaders.PairConfirm(const AId, ACode: string): string;
 var
-  Peer: TLinkPeer;
+  Peer, Asked: TLinkPeer;
+  AskedAt: TDateTime;
   Answer: TJSONObject;
   Code, Token: string;
   I: Integer;
 begin
   if not Find(AId, Peer) then
     raise EReader.Create(404, 'that reader is not heard now: open its link panel');
+  // the code goes to the address that was asked for it, and only while
+  // the reader is still heard there (delivery 24)
+  FLock.Enter;
+  try
+    Asked := FAsked;
+    AskedAt := FAskedAt;
+  finally
+    FLock.Leave;
+  end;
+  if (Asked.Id <> AId) or (SecondsBetween(Now, AskedAt) > LINK_PAIR_MINUTES * 60) then
+    raise EReader.Create(403, 'ask that reader to pair first ("Ask it to pair"), then type the code it shows');
+  if (Asked.Host <> Peer.Host) or (Asked.Port <> Peer.Port) then
+    raise EReader.Create(403, Format('"%s" is heard at %s:%d now, not at %s:%d where it was asked: ask it to ' +
+      'pair again', [Peer.Name, Peer.Host, Peer.Port, Asked.Host, Asked.Port]));
   // a code is digits: nothing else is sent on to a reader
   Code := Trim(ACode);
   if (Code = '') or (Length(Code) > 12) then
@@ -366,8 +412,14 @@ begin
   finally
     Answer.Free;
   end;
-  if (Token = '') or (Length(Token) > 128) then
-    raise EReader.Create(502, Format('no token in the answer of "%s"', [Peer.Name]));
+  if (Length(Token) < READER_TOKEN_LEAST) or (Length(Token) > 128) then
+    raise EReader.Create(502, Format('no token in the answer of "%s" (or one too short to keep)', [Peer.Name]));
+  FLock.Enter;
+  try
+    FAsked.Id := '';
+  finally
+    FLock.Leave;
+  end;
   // the reader made the token; it reads books and nothing else
   FSettings.SetPairing(Peer.Id, Peer.Name, ROLE_READER, 'its code', Token);
   Result := Peer.Name;

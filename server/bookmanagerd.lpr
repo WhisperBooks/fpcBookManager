@@ -518,9 +518,12 @@ begin
     // service's): this user's file would be changed for nothing
     if (Port = 0) and HasChange and (OtherPort(Settings) > 0) then
     begin
-      if ServiceUser <> '' then
+      // (the unit's function: this program's own ServiceUser is --user's
+      // value, empty here - it hid the function until delivery 24)
+      Value := uService.ServiceUser;
+      if Value <> '' then
         Fail(Format('the server running here is %s''s (the service) - its settings are %s''s: sudo -u %s ' +
-          'bookmanagerd ...', [ServiceUser, ServiceUser, ServiceUser]))
+          'bookmanagerd ...', [Value, Value, Value]))
       else
         Fail('a BookManager runs here with other settings (another user''s, or another --config): run this ' +
           'as that user, or with its --config');

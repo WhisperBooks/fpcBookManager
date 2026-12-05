@@ -23,9 +23,18 @@
   work raises ELinkSite with the site's own words. An object is used by
   one thread at a time.
 
-  HTTPS is fphttpclient with opensslsockets: the OpenSSL libraries must
-  be on the machine (Linux has them; on Windows the two OpenSSL DLLs go
-  beside the program - see the README). *)
+  HTTPS, AND WHO ANSWERS IS CHECKED (delivery 24): what the site says
+  makes a pairing that manages the server, so an answer is taken only
+  from a site whose certificate is good and is the site's own.
+  - Windows: WinHTTP, the system's own HTTPS, which checks by itself. No
+    OpenSSL DLLs any more.
+  - Unix: fphttpclient with opensslsockets (the system's OpenSSL). Free
+    Pascal 3.2.2 does not check a certificate, so SitePost does, right
+    after the handshake and before a byte of the request goes: the chain
+    against the system's certificate authorities (X509_verify_cert, the
+    default paths - the package ca-certificates), the name against the
+    site's host (X509_check_host, OpenSSL 1.0.2 and later). The calls are
+    looked up in the libraries the openssl unit loaded. *)
 unit uLinkSite;
 
 {$mode objfpc}{$H+}
@@ -152,7 +161,457 @@ function LinkSiteId(const AId: string): string;
 implementation
 
 uses
-  fphttpclient, opensslsockets, {$ifdef unix} openssl, {$endif} uLinkCommon;
+  {$ifdef unix} fphttpclient, ssockets, opensslsockets, openssl, dynlibs, {$endif} uLinkCommon;
+
+{$ifdef unix}
+// "Parameter not used" (5024) off: fphttpclient's event has its Sender
+// whether it is read or not. BELOW the last uses clause (zip 06).
+{$warn 5024 off}
+{$endif}
+
+{ A site's address taken apart: https or http, the host (lower case),
+  the port (443 or 80 when none is written) and what follows it ('' or
+  '/...'). False when it is not such an address. }
+function SplitSite(const ASite: string; out ASecure: Boolean; out AHost: string; out APort: Integer;
+  out ABase: string): Boolean;
+var
+  S: string;
+  P: Integer;
+begin
+  Result := False;
+  ASecure := False;
+  AHost := '';
+  APort := 0;
+  ABase := '';
+  S := Trim(ASite);
+  if LowerCase(Copy(S, 1, 8)) = 'https://' then
+  begin
+    ASecure := True;
+    Delete(S, 1, 8);
+  end
+  else if LowerCase(Copy(S, 1, 7)) = 'http://' then
+    Delete(S, 1, 7)
+  else
+    Exit;
+  P := Pos('/', S);
+  if P > 0 then
+  begin
+    ABase := Copy(S, P, MaxInt);
+    S := Copy(S, 1, P - 1);
+  end;
+  P := Pos(':', S);
+  if P > 0 then
+  begin
+    APort := StrToIntDef(Copy(S, P + 1, MaxInt), 0);
+    S := Copy(S, 1, P - 1);
+    if (APort < 1) or (APort > 65535) then
+      Exit;
+  end
+  else if ASecure then
+    APort := 443
+  else
+    APort := 80;
+  AHost := LowerCase(S);
+  Result := AHost <> '';
+end;
+
+{$ifdef windows}
+{ winhttp.dll's WinHttpOpen: a session. }
+function SiteHttpOpen(AAgent: PWideChar; AAccess: LongWord; AProxy, ABypass: PWideChar;
+  AFlags: LongWord): Pointer; stdcall; external 'winhttp' name 'WinHttpOpen';
+{ WinHttpSetTimeouts: to resolve, connect, send and receive, ms. }
+function SiteHttpSetTimeouts(AHandle: Pointer; AResolve, AConnect, ASend, AReceive: Longint): LongBool; stdcall;
+  external 'winhttp' name 'WinHttpSetTimeouts';
+{ WinHttpConnect: a host and port of a session. }
+function SiteHttpConnect(ASession: Pointer; AServer: PWideChar; APort: Word; AReserved: LongWord): Pointer;
+  stdcall; external 'winhttp' name 'WinHttpConnect';
+{ WinHttpOpenRequest: a request to a host. }
+function SiteHttpOpenRequest(AConnect: Pointer; AVerb, AObject, AVersion, AReferrer: PWideChar;
+  AAccept: Pointer; AFlags: LongWord): Pointer; stdcall; external 'winhttp' name 'WinHttpOpenRequest';
+{ WinHttpSendRequest: the request and its body go. }
+function SiteHttpSendRequest(ARequest: Pointer; AHeaders: PWideChar; AHeadersLength: LongWord;
+  AOptional: Pointer; AOptionalLength, ATotalLength: LongWord; AContext: PtrUInt): LongBool; stdcall;
+  external 'winhttp' name 'WinHttpSendRequest';
+{ WinHttpReceiveResponse: waits for the answer's headers. }
+function SiteHttpReceiveResponse(ARequest: Pointer; AReserved: Pointer): LongBool; stdcall;
+  external 'winhttp' name 'WinHttpReceiveResponse';
+{ WinHttpQueryHeaders: a header of the answer. }
+function SiteHttpQueryHeaders(ARequest: Pointer; AInfoLevel: LongWord; AName: PWideChar; ABuffer: Pointer;
+  ALength, AIndex: PLongWord): LongBool; stdcall; external 'winhttp' name 'WinHttpQueryHeaders';
+{ WinHttpReadData: the next bytes of the answer (none = its end). }
+function SiteHttpReadData(ARequest: Pointer; ABuffer: Pointer; AToRead: LongWord; ARead: PLongWord): LongBool;
+  stdcall; external 'winhttp' name 'WinHttpReadData';
+{ WinHttpCloseHandle. }
+function SiteHttpCloseHandle(AHandle: Pointer): LongBool; stdcall; external 'winhttp' name 'WinHttpCloseHandle';
+
+const
+  { Most bytes of an answer of the site that are read. }
+  SITE_ANSWER_MOST = 1024 * 1024;
+  { WINHTTP_FLAG_SECURE: HTTPS - and with it Windows checks the
+    certificate (its chain, its dates, its name). }
+  SITE_HTTP_SECURE = $00800000;
+  { WINHTTP_QUERY_STATUS_CODE or WINHTTP_QUERY_FLAG_NUMBER. }
+  SITE_HTTP_STATUS = 19 or $20000000;
+  { ERROR_WINHTTP_SECURE_FAILURE: the certificate was not accepted. }
+  SITE_HTTP_NOT_TRUSTED = 12175;
+
+{ POSTs AText (JSON) to APath of the site ASite as the program AApp: the
+  answer's text, its HTTP status in AStatus. Raises ELinkSite with status
+  0 when the site was not reached or its certificate was not accepted. }
+function SitePost(const ASite, APath, AApp, AText: string; out AStatus: Integer): string;
+var
+  Session, Connection, Request: Pointer;
+  Secure: Boolean;
+  Host, Base, Part: string;
+  Port: Integer;
+  WideAgent, WideHost, WidePath, WideVerb, WideHeaders: UnicodeString;
+  Flags, Number, Size, Got: LongWord;
+  Body: Pointer;
+  Buffer: array[0..8191] of Byte;
+
+  { Ends the call: what Windows said of its step AStep. }
+  procedure Failed(const AStep: string);
+  var
+    Code: Integer;
+  begin
+    Code := GetLastOSError;
+    if Code = SITE_HTTP_NOT_TRUSTED then
+      raise ELinkSite.Create(0, 'the link site was not trusted: Windows did not accept its certificate');
+    raise ELinkSite.Create(0, Format('the link site was not reached: %s, error %d', [AStep, Code]));
+  end;
+
+begin
+  Result := '';
+  AStatus := 0;
+  if not SplitSite(ASite, Secure, Host, Port, Base) then
+    raise ELinkSite.Create(0, 'the link site''s address is not one: ' + ASite);
+  Session := nil;
+  Connection := nil;
+  Request := nil;
+  try
+    WideAgent := UTF8Decode(AApp);
+    Session := SiteHttpOpen(PWideChar(WideAgent), 0, nil, nil, 0);
+    if Session = nil then
+      Failed('WinHttpOpen');
+    SiteHttpSetTimeouts(Session, LINK_SITE_TIMEOUT, LINK_SITE_TIMEOUT, LINK_SITE_TIMEOUT, LINK_SITE_TIMEOUT);
+    WideHost := UTF8Decode(Host);
+    Connection := SiteHttpConnect(Session, PWideChar(WideHost), Word(Port), 0);
+    if Connection = nil then
+      Failed('WinHttpConnect');
+    WideVerb := 'POST';
+    WidePath := UTF8Decode(Base + APath);
+    Flags := 0;
+    if Secure then
+      Flags := SITE_HTTP_SECURE;
+    Request := SiteHttpOpenRequest(Connection, PWideChar(WideVerb), PWideChar(WidePath), nil, nil, nil, Flags);
+    if Request = nil then
+      Failed('WinHttpOpenRequest');
+    WideHeaders := 'Content-Type: application/json'#13#10;
+    Body := nil;
+    if AText <> '' then
+      Body := @AText[1];
+    // (the headers' length -1: as long as their text)
+    if not SiteHttpSendRequest(Request, PWideChar(WideHeaders), $FFFFFFFF, Body, Length(AText),
+      Length(AText), 0) then
+      Failed('WinHttpSendRequest');
+    if not SiteHttpReceiveResponse(Request, nil) then
+      Failed('WinHttpReceiveResponse');
+    Number := 0;
+    Size := SizeOf(Number);
+    if not SiteHttpQueryHeaders(Request, SITE_HTTP_STATUS, nil, @Number, @Size, nil) then
+      Failed('WinHttpQueryHeaders');
+    repeat
+      Got := 0;
+      if not SiteHttpReadData(Request, @Buffer[0], SizeOf(Buffer), @Got) then
+        Failed('WinHttpReadData');
+      if Got > 0 then
+      begin
+        SetString(Part, PAnsiChar(@Buffer[0]), Got);
+        Result := Result + Part;
+      end;
+    until (Got = 0) or (Length(Result) > SITE_ANSWER_MOST);
+    AStatus := Integer(Number);
+  finally
+    if Request <> nil then
+      SiteHttpCloseHandle(Request);
+    if Connection <> nil then
+      SiteHttpCloseHandle(Connection);
+    if Session <> nil then
+      SiteHttpCloseHandle(Session);
+  end;
+end;
+{$endif}
+
+{$ifdef unix}
+type
+  { An OpenSSL call that takes a pointer and gives one. }
+  TSitePointerOf = function(AValue: Pointer): Pointer; cdecl;
+  { ... that makes something. }
+  TSiteNew = function: Pointer; cdecl;
+  { ... that frees something. }
+  TSiteFree = procedure(AValue: Pointer); cdecl;
+  { ... that takes a pointer and gives a number. }
+  TSiteNumberOf = function(AValue: Pointer): Longint; cdecl;
+  { X509_STORE_CTX_init. }
+  TSiteCtxInit = function(ACtx, AStore, ACert, AChain: Pointer): Longint; cdecl;
+  { X509_STORE_CTX_set_default. }
+  TSiteCtxDefault = function(ACtx: Pointer; AName: PChar): Longint; cdecl;
+  { X509_verify_cert_error_string (its number is a C long). }
+  TSiteErrorText = function(ACode: PtrInt): PChar; cdecl;
+  { X509_check_host. }
+  TSiteCheckHost = function(ACert: Pointer; AName: PChar; ALength: PtrUInt; AFlags: LongWord;
+    APeerName: Pointer): Longint; cdecl;
+
+var
+  { SSL_get1_peer_certificate (OpenSSL 3) or SSL_get_peer_certificate:
+    the certificate shown, to be freed. }
+  GSitePeer: TSitePointerOf = nil;
+  { SSL_get_peer_cert_chain: the certificates sent with it (not freed). }
+  GSiteChain: TSitePointerOf = nil;
+  { X509_STORE_new. }
+  GSiteStoreNew: TSiteNew = nil;
+  { X509_STORE_free. }
+  GSiteStoreFree: TSiteFree = nil;
+  { X509_STORE_set_default_paths: the system's certificate authorities. }
+  GSiteStorePaths: TSiteNumberOf = nil;
+  { X509_STORE_CTX_new. }
+  GSiteCtxNew: TSiteNew = nil;
+  { X509_STORE_CTX_free. }
+  GSiteCtxFree: TSiteFree = nil;
+  { X509_STORE_CTX_init. }
+  GSiteCtxInit: TSiteCtxInit = nil;
+  { X509_STORE_CTX_set_default. }
+  GSiteCtxDefault: TSiteCtxDefault = nil;
+  { X509_verify_cert: 1 = the chain is good. }
+  GSiteVerify: TSiteNumberOf = nil;
+  { X509_STORE_CTX_get_error. }
+  GSiteCtxError: TSiteNumberOf = nil;
+  { X509_verify_cert_error_string. }
+  GSiteErrorText: TSiteErrorText = nil;
+  { X509_free. }
+  GSiteCertFree: TSiteFree = nil;
+  { X509_check_host: 1 = the certificate is that host's. Looked up last:
+    assigned, the others were looked up too. }
+  GSiteCheckHost: TSiteCheckHost = nil;
+
+{ The OpenSSL calls above, out of the libraries the openssl unit loaded
+  (they are loaded by the handshake): True when all are there. }
+function LoadSiteCalls: Boolean;
+begin
+  if not Assigned(GSiteCheckHost) then
+  begin
+    if (SSLLibHandle = 0) or (SSLUtilHandle = 0) then
+      Exit(False);
+    Pointer(GSitePeer) := GetProcedureAddress(SSLLibHandle, 'SSL_get1_peer_certificate');
+    if not Assigned(GSitePeer) then
+      Pointer(GSitePeer) := GetProcedureAddress(SSLLibHandle, 'SSL_get_peer_certificate');
+    Pointer(GSiteChain) := GetProcedureAddress(SSLLibHandle, 'SSL_get_peer_cert_chain');
+    Pointer(GSiteStoreNew) := GetProcedureAddress(SSLUtilHandle, 'X509_STORE_new');
+    Pointer(GSiteStoreFree) := GetProcedureAddress(SSLUtilHandle, 'X509_STORE_free');
+    Pointer(GSiteStorePaths) := GetProcedureAddress(SSLUtilHandle, 'X509_STORE_set_default_paths');
+    Pointer(GSiteCtxNew) := GetProcedureAddress(SSLUtilHandle, 'X509_STORE_CTX_new');
+    Pointer(GSiteCtxFree) := GetProcedureAddress(SSLUtilHandle, 'X509_STORE_CTX_free');
+    Pointer(GSiteCtxInit) := GetProcedureAddress(SSLUtilHandle, 'X509_STORE_CTX_init');
+    Pointer(GSiteCtxDefault) := GetProcedureAddress(SSLUtilHandle, 'X509_STORE_CTX_set_default');
+    Pointer(GSiteVerify) := GetProcedureAddress(SSLUtilHandle, 'X509_verify_cert');
+    Pointer(GSiteCtxError) := GetProcedureAddress(SSLUtilHandle, 'X509_STORE_CTX_get_error');
+    Pointer(GSiteErrorText) := GetProcedureAddress(SSLUtilHandle, 'X509_verify_cert_error_string');
+    Pointer(GSiteCertFree) := GetProcedureAddress(SSLUtilHandle, 'X509_free');
+    Pointer(GSiteCheckHost) := GetProcedureAddress(SSLUtilHandle, 'X509_check_host');
+  end;
+  Result := Assigned(GSitePeer) and Assigned(GSiteChain) and Assigned(GSiteStoreNew) and
+    Assigned(GSiteStoreFree) and Assigned(GSiteStorePaths) and Assigned(GSiteCtxNew) and Assigned(GSiteCtxFree) and
+    Assigned(GSiteCtxInit) and Assigned(GSiteCtxDefault) and Assigned(GSiteVerify) and Assigned(GSiteCtxError) and
+    Assigned(GSiteErrorText) and Assigned(GSiteCertFree) and Assigned(GSiteCheckHost);
+end;
+
+{ Whether the certificate the other end of the connection ASsl (OpenSSL's
+  SSL) showed is good - its chain ends at one of the system's certificate
+  authorities, its dates hold - and is AHost's. AWhy: why not. }
+function CertificateFits(ASsl: Pointer; const AHost: string; out AWhy: string): Boolean;
+var
+  Cert, Store, Ctx: Pointer;
+  Code: Longint;
+begin
+  Result := False;
+  AWhy := '';
+  if (ASsl = nil) or not LoadSiteCalls then
+  begin
+    AWhy := 'this OpenSSL has not what checks a certificate (1.0.2 or later is needed)';
+    Exit;
+  end;
+  Cert := GSitePeer(ASsl);
+  if Cert = nil then
+  begin
+    AWhy := 'it showed no certificate';
+    Exit;
+  end;
+  try
+    Store := GSiteStoreNew();
+    if Store = nil then
+    begin
+      AWhy := 'no memory to check its certificate';
+      Exit;
+    end;
+    try
+      GSiteStorePaths(Store);
+      Ctx := GSiteCtxNew();
+      if Ctx = nil then
+      begin
+        AWhy := 'no memory to check its certificate';
+        Exit;
+      end;
+      try
+        if GSiteCtxInit(Ctx, Store, Cert, GSiteChain(ASsl)) <> 1 then
+        begin
+          AWhy := 'its certificate could not be checked';
+          Exit;
+        end;
+        // as OpenSSL itself checks a server's
+        GSiteCtxDefault(Ctx, 'ssl_server');
+        if GSiteVerify(Ctx) <> 1 then
+        begin
+          Code := GSiteCtxError(Ctx);
+          AWhy := Format('its certificate is not good: %s (%d)', [StrPas(GSiteErrorText(Code)), Code]);
+          // 20: no authority of the system's signed it - or the system has
+          // none
+          if Code = 20 then
+            AWhy := AWhy + ' - are the system''s certificate authorities there (the package ca-certificates)?';
+          Exit;
+        end;
+      finally
+        GSiteCtxFree(Ctx);
+      end;
+    finally
+      GSiteStoreFree(Store);
+    end;
+    if GSiteCheckHost(Cert, PChar(AHost), Length(AHost), 0, nil) <> 1 then
+    begin
+      AWhy := 'its certificate is another host''s, not ' + AHost + '''s';
+      Exit;
+    end;
+    Result := True;
+  finally
+    GSiteCertFree(Cert);
+  end;
+end;
+
+type
+  { What one call's connection is checked against, and what came of it. }
+  TSiteGate = class
+  public
+    { The site's host: whose the certificate must be. }
+    Host: string;
+    { Why the certificate was refused ('' = it was not). }
+    Why: string;
+    { The certificate was looked at and is good. }
+    Checked: Boolean;
+    { fphttpclient's event: the connection's handler - one that checks
+      the certificate, for HTTPS. }
+    procedure GetHandler(Sender: TObject; const UseSSL: Boolean; out AHandler: TSocketHandler);
+  end;
+
+  { OpenSSL's connection, taken only when the certificate fits. }
+  TSiteSocket = class(TOpenSSLSocketHandler)
+  public
+    { Whose connection it is. }
+    Gate: TSiteGate;
+    { The handshake, then the certificate: False when either fails -
+      nothing of the request has gone yet. }
+    function Connect: Boolean; override;
+  end;
+
+procedure TSiteGate.GetHandler(Sender: TObject; const UseSSL: Boolean; out AHandler: TSocketHandler);
+var
+  Made: TSiteSocket;
+begin
+  // (plain HTTP - a site for testing: the client's own handler)
+  AHandler := nil;
+  if not UseSSL then
+    Exit;
+  Made := TSiteSocket.Create;
+  Made.Gate := Self;
+  AHandler := Made;
+end;
+
+function TSiteSocket.Connect: Boolean;
+var
+  Reason: string;
+begin
+  Result := inherited Connect;
+  if not Result then
+    Exit;
+  Reason := '';
+  if (SSL <> nil) and CertificateFits(Pointer(SSL.SSL), Gate.Host, Reason) then
+    Gate.Checked := True
+  else
+  begin
+    if Reason = '' then
+      Reason := 'its certificate could not be looked at';
+    Gate.Why := Reason;
+    Result := False;
+  end;
+end;
+
+{ POSTs AText (JSON) to APath of the site ASite as the program AApp: the
+  answer's text, its HTTP status in AStatus. Raises ELinkSite with status
+  0 when the site was not reached or its certificate does not fit. }
+function SitePost(const ASite, APath, AApp, AText: string; out AStatus: Integer): string;
+var
+  Client: TFPHTTPClient;
+  Source, Answer: TStringStream;
+  Gate: TSiteGate;
+  Secure: Boolean;
+  Host, Base: string;
+  Port: Integer;
+begin
+  Result := '';
+  AStatus := 0;
+  if not SplitSite(ASite, Secure, Host, Port, Base) then
+    raise ELinkSite.Create(0, 'the link site''s address is not one: ' + ASite);
+  Gate := TSiteGate.Create;
+  Gate.Host := Host;
+  Client := TFPHTTPClient.Create(nil);
+  Source := TStringStream.Create(AText);
+  Answer := TStringStream.Create('');
+  try
+    try
+      Client.OnGetSocketHandler := @Gate.GetHandler;
+      Client.AddHeader('User-Agent', AApp);
+      Client.AddHeader('Content-Type', 'application/json');
+      Client.ConnectTimeout := LINK_SITE_TIMEOUT;
+      Client.IOTimeout := LINK_SITE_TIMEOUT;
+      Client.RequestBody := Source;
+      // every status is an answer here: the site's reason is in its JSON
+      Client.HTTPMethod('POST', ASite + APath, Answer, []);
+      AStatus := Client.ResponseStatusCode;
+      Result := Answer.DataString;
+    except
+      on E: Exception do
+        if Gate.Why <> '' then
+          raise ELinkSite.Create(0, 'the link site was not trusted: ' + Gate.Why)
+        else
+          raise ELinkSite.Create(0, 'the link site was not reached: ' + E.Message);
+    end;
+    // never an answer of a site whose certificate was not looked at,
+    // however the client went on
+    if Secure and ((Gate.Why <> '') or not Gate.Checked) then
+    begin
+      AStatus := 0;
+      Result := '';
+      if Gate.Why <> '' then
+        raise ELinkSite.Create(0, 'the link site was not trusted: ' + Gate.Why);
+      raise ELinkSite.Create(0, 'the link site was not trusted: its certificate was not looked at');
+    end;
+  finally
+    Client.RequestBody := nil;
+    Client.Free;
+    Source.Free;
+    Answer.Free;
+    Gate.Free;
+  end;
+end;
+{$endif}
 
 function LinkSiteId(const AId: string): string;
 var
@@ -205,8 +664,6 @@ end;
 
 function TLinkSite.Post(const APath: string; ABody: TJSONObject): TJSONObject;
 var
-  Client: TFPHTTPClient;
-  Source, Answer: TStringStream;
   Text, Why: string;
   HttpStatus: Integer;
 begin
@@ -217,30 +674,8 @@ begin
   finally
     ABody.Free;
   end;
-  Client := TFPHTTPClient.Create(nil);
-  Source := TStringStream.Create(Text);
-  Answer := TStringStream.Create('');
-  try
-    try
-      Client.AddHeader('User-Agent', FApp);
-      Client.AddHeader('Content-Type', 'application/json');
-      Client.ConnectTimeout := LINK_SITE_TIMEOUT;
-      Client.IOTimeout := LINK_SITE_TIMEOUT;
-      Client.RequestBody := Source;
-      // every status is an answer here: the site's reason is in its JSON
-      Client.HTTPMethod('POST', FSite + APath, Answer, []);
-      HttpStatus := Client.ResponseStatusCode;
-      Text := Answer.DataString;
-    except
-      on E: Exception do
-        raise ELinkSite.Create(0, 'the link site was not reached: ' + E.Message);
-    end;
-  finally
-    Client.RequestBody := nil;
-    Client.Free;
-    Source.Free;
-    Answer.Free;
-  end;
+  // (the site's certificate is checked on the way - SitePost)
+  Text := SitePost(FSite, APath, FApp, Text, HttpStatus);
   Result := ParseJsonObject(Text);
   if Result = nil then
     raise ELinkSite.Create(HttpStatus, Format('the link site answered %d', [HttpStatus]));
