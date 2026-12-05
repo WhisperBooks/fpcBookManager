@@ -528,4 +528,17 @@ notes/Admin-protocol.md, notes/quirks-pi5.md, CLAUDE.md.
     not trusted: ...".
 - THE PI RUNS BUILD 13 still, as far as known: this brings 14 - 23 too.
 
-Last number used: 24
+Delivery 25 (on top of 24): THE FIRST COMPILE OF 24, the Pi (the owner,
+2026-12-05 00:46, FPC 3.2.2+dfsg-46 aarch64): uVersion, uLinkCommon,
+uLinkSite and uNet COMPILED - so on Linux the names 24 took from memory
+for the certificate check are there (OnGetSocketHandler,
+TOpenSSLSocketHandler.Connect, SSL.SSL, SSLLibHandle / SSLUtilHandle).
+Then uSettings.pas(405,7) "Identifier not found fpFsync": BaseUnix has
+none. Now the C library's fsync, declared in the unit (SettingsSync,
+external 'c' - the program links it already, by cthreads). Files:
+server/uSettings.pas, common/uVersion.pas (25), CLAUDE.md.
+- NOT COMPILED YET: the rest of uSettings, uLibrary, uAnnounce, uBonjour,
+  uActivate, uReaders, uServer, uControl, uService, the .lpr - and all of
+  it on Windows (WinHTTP, MoveFileExW). Nothing of 24 has RUN.
+
+Last number used: 25

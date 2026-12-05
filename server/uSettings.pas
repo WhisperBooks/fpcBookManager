@@ -196,6 +196,13 @@ const
   WIN_MOVE_OVER = 1 or 8;
 {$endif}
 
+{$ifdef unix}
+{ The C library's fsync, under a name of its own (delivery 25: BaseUnix
+  of Free Pascal 3.2.2 has no fpFsync): what was written to the file
+  AHandle is on the disk when it comes back. }
+function SettingsSync(AHandle: Longint): Longint; cdecl; external 'c' name 'fsync';
+{$endif}
+
 function DefaultSettingsFile: string;
 begin
   Result := IncludeTrailingPathDelimiter(GetAppConfigDir(False)) + 'bookmanagerd.json';
@@ -402,7 +409,7 @@ begin
       F.WriteBuffer(Whole[1], Length(Whole));
       {$ifdef unix}
       // on the card before it takes the old file's place
-      fpFsync(F.Handle);
+      SettingsSync(F.Handle);
       {$endif}
     finally
       F.Free;
