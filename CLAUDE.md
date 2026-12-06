@@ -608,4 +608,20 @@ common/uVersion.pas (26), CLAUDE.md.
 - ANNOUNCEMENTS say link 2 even when the self-test failed (uAnnounce
   takes the constant): readers go by /info's "link", which says 1 then.
 
-Last number used: 26
+- SEEN WORKING 2026-12-06 16:54 (the owner, after building it on the
+  Pi: "Everything works") - linktest, the server's link 2, the Steam
+  reader (epubunum 0.0.695) paired again by ticket and reading the Pi's
+  books. So FPC 3.2.2 has every name 26 took from memory
+  (TFPHTTPConnectionRequest.Connection, Socket.LocalAddress ...), and its
+  LongWord sums wrap as written.
+
+Delivery 27 (on top of 26): 26 recorded as seen working. No code but the
+build number. Files: CLAUDE.md, common/uVersion.pas (27).
+- The owner asked (16:39) whether the server would run on a Raspberry Pi
+  Zero 2 W - told: yes as far as can be said without trying (64-bit
+  Raspberry Pi OS Lite, the same FPC 3.2.2 and build; 512 MB is enough);
+  its limits are 2.4 GHz Wi-Fi only (a whole-book copy for a reader
+  takes minutes, streaming is fine) and one USB 2.0 OTG port for a
+  drive. Not tried.
+
+Last number used: 27
