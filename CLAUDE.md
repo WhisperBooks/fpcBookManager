@@ -541,4 +541,71 @@ server/uSettings.pas, common/uVersion.pas (25), CLAUDE.md.
   uActivate, uReaders, uServer, uControl, uService, the .lpr - and all of
   it on Windows (WinHTTP, MoveFileExW). Nothing of 24 has RUN.
 
-Last number used: 25
+Delivery 26 (on top of 25): LINK 2 - epubunum's notes/Link-protocol.md
+12a - 12c in bookmanagerd. NOT COMPILED. Files: common/uSha256.pas (new),
+common/uLinkCommon.pas, common/uLinkSite.pas, server/uSettings.pas,
+server/uServer.pas, server/linktest.lpr (new), README.md,
+common/uVersion.pas (26), CLAUDE.md.
+- WHY (epubunum's session of 2026-12-06): its Delphi reader of 0.0.690 on
+  refuses a BookManager of link 1 (the owner's choice, 12d: "Refuse it
+  now") - the Pi's books have been faint since; 692 signs every call,
+  695 pairs by ticket without a token. The owner: "next" (16:31).
+- common/uSha256.pas: SHA-256 (FIPS 180-4) and HMAC-SHA256 (RFC 2104)
+  written out - FPC 3.2.2's hash package has HMAC for MD5 and SHA-1 only.
+  Every sum cast back to LongWord ({$Q-}{$R-}). Its logic was checked
+  here by a line-for-line Python port against Python's hashlib (lengths
+  0, 3, 55, 56, 64, 119, 1000 - the padding's edges); the Pascal itself
+  is NOT compiled. Sha256SelfTest: FIPS's "", "abc" and two-block
+  vectors, RFC 4231 cases 2 and 6.
+- uLinkCommon: LINK_VERSION 2; LINK_SESSION_LASTS 600 / _PER_CLIENT 4 /
+  _NONCES_MAX 100000; LinkIsNonce, LinkHmac, LinkServerProof,
+  LinkUnescape, LinkCallProof, LinkSliceProof, LinkTicketToken,
+  LinkPairedProof - each as epubunum's uLink writes it; LinkSelfTest
+  (uSha256's, then the protocol note's 12a and 12c test vectors).
+- uServer: at its creation LinkSelfTest (logged: "link: speaks link 2
+  ..." or "LINK 2 IS OFF - ..."; off = /info says link 1, no proofs, no
+  sessions). /info?client=ID&nonce=N: "paired" by the ID's token
+  (TSettings.TokenOfId - by id, never a name), "proof" bound to the
+  address the call came in on (ConnectionAddress: the connection's
+  socket's LocalAddress), "session" + "lasts". A call with X-Link-Session
+  or a /slice with &session=: CallToken - the session the id's, the proof
+  (the target = ARequest.URL un-escaped; a slice's path / offset / length
+  as QueryValue gives them), the nonce not used before - stands for the
+  pairing's token, so every check after it is as before; 401 "session
+  gone" / "not paired" / "used again". /admin/ never by a session.
+  /pair/ticket with &nonce=: the token made from the site's secret
+  (check.php's "secret" - uLinkSite TLinkSiteInstall.Secret), kept under
+  the install id the site names (SetPairing), "proof" answered, NO token;
+  no secret -> 403 "the link site gave no secret ... needs updating".
+  Without nonce (the admin program, the TV readers): as before.
+- NOT KNOWN until built and run - ask for the compiler's messages first:
+  - FPC 3.2.2's TFPHTTPConnectionRequest.Connection, TFPHTTPConnection.
+    Socket and TSocketStream.LocalAddress (TSockAddr; NetAddrToStr, NToHs
+    from unit sockets) - all from memory. If one is missing, /info gives
+    no proof (ConnectionAddress '') and the reader says "could not be
+    checked".
+  - That ARequest.URL is the request line's target as sent (path and
+    query) - uServer already splits the query off it.
+  - That FPC's LongWord sums wrap as cast: linktest says.
+- TO SEE, in this order (the Pi: `cd fpcBookManager/server`, `git pull`):
+  1. `fpc -Fu../common linktest.lpr && ./linktest` - four hashes and
+     "all right - link 2 can be spoken here";
+  2. `fpc -Fu../common bookmanagerd.lpr`, then `sudo systemctl restart
+     bookmanagerd`; `journalctl -u bookmanagerd --since today --no-pager`:
+     "link: speaks link 2 - pairings proved, calls signed";
+  3. the Steam reader (epubunum 0.0.695): it signed out of the link site
+     at 16:23 and forgot the Pi's pairing - it pairs again by ticket by
+     itself (it tried at 16:24:22 and was told "link 1"; it tries again 5
+     minutes after that, or at once when the reader is started again):
+     the Pi's log "pairing: EpubReader ... paired by a ticket of the link
+     site as reader (link 2 - no token sent)"; the reader's "proved our
+     pairing (link 2)" for a60fad02...; the Pi's 20 books listed, one
+     opened and played.
+- EPUBUNUM'S NOTES OWED (one EpubUnum zip, later - one repository's zips
+  at a time): notes/Link-protocol.md 12's "WHAT IS BUILT" - bookmanagerd
+  speaks 12a - 12c since fpcBookManager 26; book-server.md 4.21 (the test
+  of both servers) still open.
+- ANNOUNCEMENTS say link 2 even when the self-test failed (uAnnounce
+  takes the constant): readers go by /info's "link", which says 1 then.
+
+Last number used: 26

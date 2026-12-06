@@ -76,6 +76,10 @@ type
     Title: string;
     { Its system ('' = not said). }
     Os: string;
+    { Check's answer only (link 2, delivery 26 - epubunum's
+      Link-protocol 12c): the ticket's secret, the pairing's token is made
+      from ('' = a site of before). }
+    Secret: string;
   end;
 
   { Installations. }
@@ -637,6 +641,8 @@ begin
   Result.App := JStr(AJson, 'app');
   Result.Title := JStr(AJson, 'label');
   Result.Os := JStr(AJson, 'os');
+  // (Check's answer gives it - not the install's own record)
+  Result.Secret := '';
 end;
 
 { ELinkSite }
@@ -803,6 +809,7 @@ begin
   try
     Client := Answer.Find('client', jtObject);
     Result := InstallOf(TJSONObject(Client));
+    Result.Secret := LowerCase(JStr(Answer, 'secret'));
   finally
     Answer.Free;
   end;

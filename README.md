@@ -56,6 +56,21 @@ Two more ways in, for what the site does not cover yet:
   the reader. A pairing made this way reads books and nothing else. It can
   be turned off there.
 
+**Link 2** (delivery 26 - epubunum's notes/Link-protocol.md 12): the
+server proves a pairing before a reader of link 2 sends it anything (its
+`/info` answers a caller that gives its id and a nonce with a proof bound
+to the address the call came in on, and a session); such a reader then
+signs each call with the session and never sends its token; a pairing by
+ticket with a nonce is answered with a proof, the token made at both ends
+from a secret the link site gives them. The token of link 1 is still
+taken (the Apple TV and Vega readers, the admin program). The hashes are
+this program's own (common/uSha256.pas): checked at every start against
+their test vectors - if that fails the log says "LINK 2 IS OFF" and only
+link 1 is spoken. `server/linktest.lpr` runs the same check on its own:
+
+    fpc -Fu../common linktest.lpr && ./linktest          (Linux, in server/)
+    fpc '-Fu..\common' linktest.lpr ; .\linktest.exe     (Windows PowerShell)
+
 **Most readers show a code themselves** (the Apple TV, iPhone, iPad,
 Android phones and TVs, the desktop reader): open the reader's link panel
 ("Get books from BookManager"; an Apple device finds the server by Bonjour,

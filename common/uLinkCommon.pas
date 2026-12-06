@@ -20,8 +20,18 @@ const
   LINK_HTTP_PORT = 47821;
   { How many ports are tried, from LINK_HTTP_PORT up. }
   LINK_HTTP_PORTS = 10;
-  { "link" in /info and in the announcements. }
-  LINK_VERSION = 1;
+  { "link" in /info and in the announcements: 2 since delivery 26 - /info
+    proves a pairing, calls carry proofs, a ticket's pairing sends no
+    token (epubunum's notes/Link-protocol.md 12). A reader of link 2 sends
+    a server of link 1 nothing. }
+  LINK_VERSION = 2;
+  { How long a link 2 session lasts unused, s (12b): each call that uses
+    it gives it this long again. }
+  LINK_SESSION_LASTS = 600;
+  { The sessions kept per caller (the newest). }
+  LINK_SESSIONS_PER_CLIENT = 4;
+  { The nonces one session takes: then it is gone (proved again). }
+  LINK_SESSION_NONCES_MAX = 100000;
   { A pairing code's life, minutes. }
   LINK_PAIR_MINUTES = 5;
   { Wrong codes that end a code. }
@@ -118,10 +128,81 @@ function MachineOs: string;
 { The machine's name ('' = not known). }
 function MachineName: string;
 
+{ Whether AText is a nonce of the link (32 hex digits; delivery 26).
+  @param(AText  what a caller sent)
+  @returns(the answer) }
+function LinkIsNonce(const AText: string): Boolean;
+
+{ HMAC-SHA256 as the link writes it (12): 64 lower-case hex digits.
+  @param(AKey  the key's text)
+  @param(AText  what is signed)
+  @returns(the HMAC) }
+function LinkHmac(const AKey, AText: string): string;
+
+{ The proof /info gives (12a): HMAC(token, "link2 server <server id>
+  <caller id> <nonce> <address:port the call came in on>"), the ids,
+  nonce and token lower case.
+  @param(AToken  the pairing's token)
+  @param(AServerId  this server's id)
+  @param(AClientId  the caller's id)
+  @param(ANonce  the caller's nonce)
+  @param(AAddress  "192.168.1.20:47821" as this server's socket has it)
+  @returns(the proof) }
+function LinkServerProof(const AToken, AServerId, AClientId, ANonce, AAddress: string): string;
+
+{ A call's target as both ends sign it (12b, as built in epubunum's zip
+  692): each %XX made its byte, '+' left as it is.
+  @param(AText  the path and query as sent)
+  @returns(the text signed) }
+function LinkUnescape(const AText: string): string;
+
+{ A link 2 call's proof (12b): HMAC(token, "link2 call <session> <nonce>
+  <METHOD> <target un-escaped>").
+  @param(AToken  the pairing's token)
+  @param(ASession  the session)
+  @param(ANonce  the call's nonce)
+  @param(AMethod  GET, POST)
+  @param(ATarget  the path and query as sent)
+  @returns(the proof) }
+function LinkCallProof(const AToken, ASession, ANonce, AMethod, ATarget: string): string;
+
+{ A /slice address's proof (12b): HMAC(token, "link2 slice <session>
+  <path> <offset> <length>") - the path as the address gives it once
+  decoded, the numbers as written there.
+  @param(AToken  the pairing's token)
+  @param(ASession  the session)
+  @param(APath  the book's path)
+  @param(AOffset  the offset, as in the address)
+  @param(ALength  the length, as in the address)
+  @returns(the proof) }
+function LinkSliceProof(const AToken, ASession, APath, AOffset, ALength: string): string;
+
+{ A ticket's pairing's token (12c): the first 32 hex digits of
+  HMAC(secret, "link2 token <server id> <client id>"), the ids lower case
+  - both ends make it, it is never sent.
+  @param(ASecret  the ticket's secret, as the link site gave it)
+  @param(AServerId  the server's id)
+  @param(AClientId  the client's install id)
+  @returns(the token) }
+function LinkTicketToken(const ASecret, AServerId, AClientId: string): string;
+
+{ What /pair/ticket answers a link 2 caller (12c): HMAC(token, "link2
+  paired <nonce>").
+  @param(AToken  the token made)
+  @param(ANonce  the caller's nonce)
+  @returns(the proof) }
+function LinkPairedProof(const AToken, ANonce: string): string;
+
+{ Checks the link's HMACs against epubunum's notes/Link-protocol.md test
+  vectors (12a, 12c), after uSha256's own.
+  @param(AWhy  the first that failed)
+  @returns(True when all are right) }
+function LinkSelfTest(out AWhy: string): Boolean;
+
 implementation
 
 uses
-  jsonparser;
+  jsonparser, uSha256;
 
 function CleanId(const AId: string): string;
 begin
@@ -456,6 +537,106 @@ begin
     end;
   end;
   {$endif}
+end;
+
+function LinkIsNonce(const AText: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := Length(AText) = 32;
+  if Result then
+    for I := 1 to Length(AText) do
+      if not (AText[I] in ['0'..'9', 'a'..'f', 'A'..'F']) then
+        Exit(False);
+end;
+
+function LinkHmac(const AKey, AText: string): string;
+begin
+  Result := HmacSha256Hex(AKey, AText);
+end;
+
+function LinkServerProof(const AToken, AServerId, AClientId, ANonce, AAddress: string): string;
+begin
+  Result := LinkHmac(LowerCase(AToken), 'link2 server ' + LowerCase(AServerId) + ' ' + LowerCase(AClientId) +
+    ' ' + LowerCase(ANonce) + ' ' + AAddress);
+end;
+
+function LinkUnescape(const AText: string): string;
+var
+  I, V: Integer;
+begin
+  // byte by byte (strings are UTF-8 bytes): %XX is one byte of them
+  Result := '';
+  I := 1;
+  while I <= Length(AText) do
+  begin
+    if (AText[I] = '%') and (I + 2 <= Length(AText)) and TryStrToInt('$' + Copy(AText, I + 1, 2), V) then
+    begin
+      Result := Result + Chr(V);
+      Inc(I, 3);
+    end
+    else
+    begin
+      Result := Result + AText[I];
+      Inc(I);
+    end;
+  end;
+end;
+
+function LinkCallProof(const AToken, ASession, ANonce, AMethod, ATarget: string): string;
+begin
+  Result := LinkHmac(LowerCase(AToken), 'link2 call ' + LowerCase(ASession) + ' ' + LowerCase(ANonce) + ' ' +
+    UpperCase(AMethod) + ' ' + LinkUnescape(ATarget));
+end;
+
+function LinkSliceProof(const AToken, ASession, APath, AOffset, ALength: string): string;
+begin
+  Result := LinkHmac(LowerCase(AToken), 'link2 slice ' + LowerCase(ASession) + ' ' + APath + ' ' + AOffset +
+    ' ' + ALength);
+end;
+
+function LinkTicketToken(const ASecret, AServerId, AClientId: string): string;
+begin
+  Result := Copy(LinkHmac(LowerCase(ASecret), 'link2 token ' + LowerCase(AServerId) + ' ' +
+    LowerCase(AClientId)), 1, 32);
+end;
+
+function LinkPairedProof(const AToken, ANonce: string): string;
+begin
+  Result := LinkHmac(LowerCase(AToken), 'link2 paired ' + LowerCase(ANonce));
+end;
+
+function LinkSelfTest(out AWhy: string): Boolean;
+var
+  Token: string;
+begin
+  if not Sha256SelfTest(AWhy) then
+    Exit(False);
+  Result := False;
+  // epubunum's notes/Link-protocol.md 12a
+  if LinkServerProof('0123456789abcdef0123456789abcdef', '6f1d2c3b-aaaa-4bbb-8ccc-0123456789ab',
+    '9e8d7c6b-1111-4222-8333-444455556666', '00112233445566778899aabbccddeeff', '192.168.1.20:47821') <>
+    '7915ec905401e944dcb83a1d635d4e8951dd68c0920099a72f935adbe37e1099' then
+  begin
+    AWhy := 'the link''s server proof (Link-protocol 12a) is not its test vector';
+    Exit;
+  end;
+  // ... and 12c
+  Token := LinkTicketToken('00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff',
+    '6f1d2c3b-aaaa-4bbb-8ccc-0123456789ab', '9e8d7c6b-1111-4222-8333-444455556666');
+  if Token <> 'd84d1dbd54a5a108ed1afd1f24a88a6e' then
+  begin
+    AWhy := 'the link''s ticket token (Link-protocol 12c) is not its test vector';
+    Exit;
+  end;
+  if LinkPairedProof(Token, '00112233445566778899aabbccddeeff') <>
+    '7a3591828e83e390705c261ccb03383deac9cbced6f1044789b8ab12915b8ccf' then
+  begin
+    AWhy := 'the link''s pairing proof (Link-protocol 12c) is not its test vector';
+    Exit;
+  end;
+  AWhy := '';
+  Result := True;
 end;
 
 end.

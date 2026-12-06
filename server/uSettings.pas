@@ -170,6 +170,10 @@ type
     function PairedJson: TJSONArray;
     { How many are paired. }
     function PairedCount: Integer;
+    { The token of the program paired under AId ('' = none) - a link 2
+      proof is checked with it (delivery 26: by the id, never a name;
+      not the admin token or the command line's). }
+    function TokenOfId(const AId: string): string;
   end;
 
 { The folder the settings are kept in when none is named: the user's
@@ -890,6 +894,23 @@ begin
   FLock.Enter;
   try
     Result := Length(FPaired);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TSettings.TokenOfId(const AId: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  if AId = '' then
+    Exit;
+  FLock.Enter;
+  try
+    I := IndexOfId(CleanId(AId));
+    if I >= 0 then
+      Result := FPaired[I].Token;
   finally
     FLock.Leave;
   end;

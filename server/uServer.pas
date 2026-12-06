@@ -10,7 +10,11 @@
   WHO MAY CALL WHAT
   - /info, /pair, /pair/confirm, /pair/ticket: anybody on the network
     (the pairing calls are limited for everybody together).
-  - everything else: a token (X-Link-Token, or token= in the address).
+  - everything else: a token (X-Link-Token, or token= in the address) -
+    or, link 2 (delivery 26, epubunum's Link-protocol 12b), a session
+    /info gave with its proof: X-Link-Id / -Session / -Nonce / -Proof, a
+    /slice's id / session / proof in its address. The token is then never
+    sent; the session stands for the pairing's token from the check on.
   - /admin/...: a token whose pairing has the role "admin" - a ticket of
     the link site handed over by an installation called BookManagerAdmin
     of the same account, or the settings' admin token. In X-Link-Token
@@ -32,6 +36,14 @@ interface
 
 uses
   Classes, SysUtils, SyncObjs, fphttpserver, httpdefs, fpjson, uSettings, uLibrary, uReaders;
+
+const
+  { Link 2's errors, the 401's "error" a caller acts on (12b). }
+  LINK_SESSION_GONE = 'session gone';
+  { ... the proof is not the pairing's. }
+  LINK_NOT_PAIRED = 'not paired';
+  { ... a nonce used before with the session. }
+  LINK_USED_AGAIN = 'used again';
 
 type
   { What a request is, read once. }
@@ -56,6 +68,28 @@ type
     Paired: Boolean;
     { That pairing. }
     Who: TPairing;
+    { /info only: the address and port the call came in on, as this
+      server's socket has it ('' = not known; delivery 26). }
+    Here: string;
+    { Why a link 2 call was refused ('' = it was not, or none). }
+    LinkError: string;
+  end;
+
+  { A link 2 session this server gave with an /info proof (delivery 26). }
+  TLinkSession = class
+  public
+    { The session (32 hex digits). }
+    Session: string;
+    { Whose: the caller's id. }
+    Client: string;
+    { When it was last used (GetTickCount64). }
+    Tick: QWord;
+    { The nonces used with it (sorted). }
+    Nonces: TStringList;
+    { An empty one. }
+    constructor Create;
+    { Frees the nonces. }
+    destructor Destroy; override;
   end;
 
   { The tickets of one address the link site refused in the minute
@@ -108,6 +142,11 @@ type
     FTicketWrong: Integer;
     { ... and by the address they came from. }
     FTicketFrom: array of TTicketFrom;
+    { The link 2 sessions given (TLinkSession; under FLock). }
+    FSessions: TFPList;
+    { The link's hashes passed their self-test at the start: link 2 is
+      spoken (else link 1, and the log says why). }
+    FLink2: Boolean;
     { The tickets of AFrom refused in the minute counted - one more when
       AAdd; the lock is held. }
     function TicketWrongOf(const AFrom: string; AAdd: Boolean): Integer;
@@ -141,6 +180,17 @@ type
     procedure ApplyConfig(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
     { GET /admin/browse. }
     procedure DoBrowse(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+    { A new link 2 session for AClient: kept; those unused for
+      LINK_SESSION_LASTS and the caller's oldest beyond
+      LINK_SESSIONS_PER_CLIENT forgotten. }
+    function NewSession(const AClient: string): string;
+    { The pairing's token ASession stands for when it is AClient's and
+      lasts (it lasts again); ANonce ('' = none) taken as used. AErr: why
+      not. }
+    function SessionToken(const ASession, AClient, ANonce: string; out AErr: string): string;
+    { The token a link 2 call stands for ('' = it carries no proof, or
+      AErr why it is refused). }
+    function CallToken(ARequest: TFPHTTPConnectionRequest; const ACall: TCall; out AErr: string): string;
   public
     { A server for ASettings' identity, ALibrary's books and AReaders'
       pairings; not started. }
@@ -160,6 +210,9 @@ type
 implementation
 
 uses
+  // the connection's own address (/info's proof, delivery 26) - first, so
+  // that no name of theirs hides one of the units after them
+  sockets, ssockets,
   DateUtils, Math, Types, httpprotocol, uLinkCommon, uLinkSite, uNet, uLog, uVersion, uActivate;
 
 const
@@ -354,20 +407,238 @@ end;
 
 { TBookServer }
 
+{ TLinkSession }
+
+constructor TLinkSession.Create;
+begin
+  inherited Create;
+  Nonces := TStringList.Create;
+  Nonces.Sorted := True;
+  Nonces.Duplicates := dupIgnore;
+end;
+
+destructor TLinkSession.Destroy;
+begin
+  Nonces.Free;
+  inherited Destroy;
+end;
+
+{ TBookServer }
+
 constructor TBookServer.Create(ASettings: TSettings; ALibrary: TLibrary; AReaders: TReaders);
+var
+  Why: string;
 begin
   inherited Create;
   FSettings := ASettings;
   FLibrary := ALibrary;
   FReaders := AReaders;
   FLock := TCriticalSection.Create;
+  FSessions := TFPList.Create;
+  // link 2's hashes checked against their vectors before a proof is given
+  // (a wrong SHA-256 would make every proof wrong)
+  FLink2 := LinkSelfTest(Why);
+  if FLink2 then
+    Log('link: speaks link %d - pairings proved, calls signed (the hashes passed their self-test)',
+      [LINK_VERSION])
+  else
+    Log('link: LINK 2 IS OFF - the hashes failed their self-test (%s); link 1 only: a reader of link 2 ' +
+      'will say this server needs updating', [Why]);
 end;
 
 destructor TBookServer.Destroy;
+var
+  I: Integer;
 begin
   // FHttp and FThread stay: the accept only ends with the process
+  for I := 0 to FSessions.Count - 1 do
+    TLinkSession(FSessions[I]).Free;
+  FSessions.Free;
   FLock.Free;
   inherited Destroy;
+end;
+
+function TBookServer.NewSession(const AClient: string): string;
+var
+  I, Count, Oldest: Integer;
+  Now64, OldestTick: QWord;
+  S: TLinkSession;
+begin
+  Result := NewToken;
+  Now64 := GetTickCount64;
+  FLock.Enter;
+  try
+    // the ones unused too long go
+    for I := FSessions.Count - 1 downto 0 do
+      if Now64 - TLinkSession(FSessions[I]).Tick > QWord(LINK_SESSION_LASTS) * 1000 then
+      begin
+        TLinkSession(FSessions[I]).Free;
+        FSessions.Delete(I);
+      end;
+    // the caller's oldest beyond the newest LINK_SESSIONS_PER_CLIENT - 1
+    repeat
+      Count := 0;
+      Oldest := -1;
+      OldestTick := High(QWord);
+      for I := 0 to FSessions.Count - 1 do
+        if TLinkSession(FSessions[I]).Client = AClient then
+        begin
+          Inc(Count);
+          if TLinkSession(FSessions[I]).Tick < OldestTick then
+          begin
+            OldestTick := TLinkSession(FSessions[I]).Tick;
+            Oldest := I;
+          end;
+        end;
+      if (Count >= LINK_SESSIONS_PER_CLIENT) and (Oldest >= 0) then
+      begin
+        TLinkSession(FSessions[Oldest]).Free;
+        FSessions.Delete(Oldest);
+      end;
+    until (Count < LINK_SESSIONS_PER_CLIENT) or (Oldest < 0);
+    S := TLinkSession.Create;
+    S.Session := Result;
+    S.Client := AClient;
+    S.Tick := Now64;
+    FSessions.Add(S);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TBookServer.SessionToken(const ASession, AClient, ANonce: string; out AErr: string): string;
+var
+  I, Found, Index: Integer;
+  S: TLinkSession;
+  Now64: QWord;
+begin
+  Result := '';
+  AErr := '';
+  Now64 := GetTickCount64;
+  FLock.Enter;
+  try
+    Found := -1;
+    for I := 0 to FSessions.Count - 1 do
+      if TLinkSession(FSessions[I]).Session = LowerCase(ASession) then
+      begin
+        Found := I;
+        Break;
+      end;
+    if (Found < 0) or (TLinkSession(FSessions[Found]).Client <> CleanId(AClient)) then
+    begin
+      AErr := LINK_SESSION_GONE;
+      Exit;
+    end;
+    S := TLinkSession(FSessions[Found]);
+    if Now64 - S.Tick > QWord(LINK_SESSION_LASTS) * 1000 then
+    begin
+      S.Free;
+      FSessions.Delete(Found);
+      AErr := LINK_SESSION_GONE;
+      Exit;
+    end;
+    if ANonce <> '' then
+    begin
+      if S.Nonces.Find(LowerCase(ANonce), Index) then
+      begin
+        AErr := LINK_USED_AGAIN;
+        Exit;
+      end;
+      // one caller does not fill the server's memory: proved again
+      if S.Nonces.Count >= LINK_SESSION_NONCES_MAX then
+      begin
+        S.Free;
+        FSessions.Delete(Found);
+        AErr := LINK_SESSION_GONE;
+        Exit;
+      end;
+    end;
+  finally
+    FLock.Leave;
+  end;
+  // found by the caller's id, never by a name (12b)
+  Result := FSettings.TokenOfId(AClient);
+  if Result = '' then
+  begin
+    AErr := LINK_NOT_PAIRED;
+    Exit;
+  end;
+  FLock.Enter;
+  try
+    for I := 0 to FSessions.Count - 1 do
+      if TLinkSession(FSessions[I]).Session = LowerCase(ASession) then
+      begin
+        TLinkSession(FSessions[I]).Tick := Now64;
+        if ANonce <> '' then
+          TLinkSession(FSessions[I]).Nonces.Add(LowerCase(ANonce));
+        Break;
+      end;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TBookServer.CallToken(ARequest: TFPHTTPConnectionRequest; const ACall: TCall; out AErr: string): string;
+var
+  Session, Client, Nonce, Proof: string;
+begin
+  Result := '';
+  AErr := '';
+  if not FLink2 then
+    Exit;
+  try
+    Session := Trim(ARequest.GetFieldByName('X-Link-Session'));
+    if Session <> '' then
+    begin
+      Client := CleanId(Tidy(ARequest.GetFieldByName('X-Link-Id')));
+      Nonce := Trim(ARequest.GetFieldByName('X-Link-Nonce'));
+      Proof := LowerCase(Trim(ARequest.GetFieldByName('X-Link-Proof')));
+      if (Client = '') or not LinkIsNonce(Nonce) or (Length(Proof) <> 64) then
+      begin
+        AErr := LINK_NOT_PAIRED;
+        Exit;
+      end;
+      // the session and the token first, without the nonce: a wrong proof
+      // uses no nonce up
+      Result := SessionToken(Session, Client, '', AErr);
+      if Result = '' then
+        Exit;
+      // the target as the request line has it (ARequest.URL: the path and
+      // the query, as sent)
+      if not SameSecret(Proof, LinkCallProof(Result, Session, Nonce, ACall.Method, ARequest.URL)) then
+      begin
+        Result := '';
+        AErr := LINK_NOT_PAIRED;
+        Exit;
+      end;
+      Result := SessionToken(Session, Client, Nonce, AErr);
+      Exit;
+    end;
+    // a player's /slice: in its address (a player sets no headers)
+    Session := QueryValue(ACall.Query, 'session');
+    if (Session <> '') and (ACall.Doc = '/slice') then
+    begin
+      Client := CleanId(Tidy(QueryValue(ACall.Query, 'id')));
+      Proof := LowerCase(QueryValue(ACall.Query, 'proof'));
+      if (Client = '') or (Length(Proof) <> 64) then
+      begin
+        AErr := LINK_NOT_PAIRED;
+        Exit;
+      end;
+      Result := SessionToken(Session, Client, '', AErr);
+      if Result = '' then
+        Exit;
+      if not SameSecret(Proof, LinkSliceProof(Result, Session, QueryValue(ACall.Query, 'path'),
+        QueryValue(ACall.Query, 'offset'), QueryValue(ACall.Query, 'length'))) then
+      begin
+        Result := '';
+        AErr := LINK_NOT_PAIRED;
+      end;
+    end;
+  except
+    Result := '';
+    AErr := LINK_NOT_PAIRED;
+  end;
 end;
 
 function TBookServer.Start: Integer;
@@ -422,6 +693,25 @@ begin
   Result := (Copy(A, 1, 4) = '127.') or (A = '::1');
 end;
 
+{ The address and port ARequest came in on, as this server's socket has it
+  ("192.168.1.128:47821"; '' when it cannot be told) - never the Host
+  header, which a relay rewrites (12a). }
+function ConnectionAddress(ARequest: TFPHTTPConnectionRequest): string;
+var
+  A: TSockAddr;
+begin
+  Result := '';
+  try
+    if (ARequest.Connection <> nil) and (ARequest.Connection.Socket <> nil) then
+    begin
+      A := ARequest.Connection.Socket.LocalAddress;
+      Result := NetAddrToStr(A.sin_addr) + ':' + IntToStr(NToHs(A.sin_port));
+    end;
+  except
+    Result := '';
+  end;
+end;
+
 procedure TBookServer.HandleRequest(Sender: TObject; var ARequest: TFPHTTPConnectionRequest;
   var AResponse: TFPHTTPConnectionResponse);
 var
@@ -459,6 +749,16 @@ begin
     // into addresses (delivery 24)
     if (Call.Token = '') and (Copy(Call.Doc, 1, 7) <> '/admin/') then
       Call.Token := QueryValue(Call.Query, 'token');
+    // link 2 (delivery 26, 12b): a call signed with a session - the
+    // pairing's token it stands for (the token itself never sent). Never
+    // for /admin/: the admin program speaks with its token
+    Call.LinkError := '';
+    if (Call.Token = '') and (Copy(Call.Doc, 1, 7) <> '/admin/') then
+      Call.Token := CallToken(ARequest, Call, Call.LinkError);
+    // /info's proof is bound to the address the call came in on
+    Call.Here := '';
+    if Call.Doc = '/info' then
+      Call.Here := ConnectionAddress(ARequest);
     Call.Paired := FSettings.FindToken(Call.Token, Call.Who);
     // the command line's token works from this computer only (delivery 23)
     if Call.Paired and (Call.Who.Id = LOCAL_CONTROL_ID) and not IsLoopback(Call.From) then
@@ -492,7 +792,11 @@ begin
     // everything else: paired programs only
     if not Call.Paired then
     begin
-      SendError(AResponse, 401, 'not paired - pair with this ' + APP_SERVER + ' first');
+      // a link 2 call's own reason: "session gone" is asked for again
+      if Call.LinkError <> '' then
+        SendError(AResponse, 401, Call.LinkError)
+      else
+        SendError(AResponse, 401, 'not paired - pair with this ' + APP_SERVER + ' first');
       Exit;
     end;
     FSettings.Touch(Call.Token, Call.ClientName, Call.From);
@@ -543,16 +847,41 @@ end;
 procedure TBookServer.DoInfo(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
 var
   O: TJSONObject;
+  Client, Nonce, Token: string;
 begin
   O := TJSONObject.Create;
-  O.Add('link', LINK_VERSION);
+  // (link 1 when the hashes failed their self-test - the log says why)
+  if FLink2 then
+    O.Add('link', LINK_VERSION)
+  else
+    O.Add('link', 1);
   O.Add('app', APP_SERVER);
   O.Add('name', FSettings.Name);
   // the name readers show it by, when its owner gave one (delivery 21)
   if FSettings.Nick <> '' then
     O.Add('nick', FSettings.Nick);
   O.Add('id', FSettings.Id);
-  O.Add('paired', ACall.Paired);
+  // link 2 (delivery 26, 12a): the caller says who it is and gives a
+  // nonce - the pairing is proved, bound to the address the call came in
+  // on, and a session given for its calls (12b)
+  Client := CleanId(Tidy(QueryValue(ACall.Query, 'client')));
+  if FLink2 and (Client <> '') then
+  begin
+    Nonce := LowerCase(QueryValue(ACall.Query, 'nonce'));
+    Token := '';
+    if LinkIsNonce(Nonce) and (ACall.Here <> '') then
+      Token := FSettings.TokenOfId(Client);
+    O.Add('paired', Token <> '');
+    if Token <> '' then
+    begin
+      O.Add('proof', LinkServerProof(Token, FSettings.Id, Client, Nonce, ACall.Here));
+      O.Add('session', NewSession(Client));
+      O.Add('lasts', LINK_SESSION_LASTS);
+    end;
+  end
+  else
+    // link 1's: the token sent is good (ReaderTVOS, ReaderVega)
+    O.Add('paired', ACall.Paired);
   // it takes a ticket of the link site in place of the code
   O.Add('ticket', TakesTickets);
   // beyond the protocol: it has no screen (a code it offers is shown by
@@ -724,7 +1053,7 @@ end;
 
 procedure TBookServer.DoPairTicket(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
 var
-  Ticket, Why, Name, Role, Token: string;
+  Ticket, Why, Name, Role, Token, Nonce: string;
   Site: TLinkSite;
   Install: TLinkSiteInstall;
   Ended, Good: Boolean;
@@ -742,6 +1071,14 @@ begin
   if Length(Ticket) <> 64 then
   begin
     SendError(AResponse, 403, 'the ticket is not good');
+    Exit;
+  end;
+  // link 2 (delivery 26, 12c): the caller's nonce - it gets a proof, never
+  // the token
+  Nonce := LowerCase(QueryValue(ACall.Query, 'nonce'));
+  if (Nonce <> '') and (not FLink2 or not LinkIsNonce(Nonce)) then
+  begin
+    SendError(AResponse, 403, 'the nonce is not one');
     Exit;
   end;
   // each ticket looked at is a call to the site: not without end - five
@@ -769,6 +1106,7 @@ begin
   Install.App := '';
   Install.Title := '';
   Install.Os := '';
+  Install.Secret := '';
   Site := TLinkSite.Create(APP_SERVER, FSettings.Id, FSettings.SiteKey, FSettings.SiteUrl);
   try
     try
@@ -807,6 +1145,30 @@ begin
     Name := Tidy(Install.Title);
   if Name = '' then
     Name := Tidy(Install.App);
+  if Nonce <> '' then
+  begin
+    // link 2: the token made from the ticket's secret, here as at the
+    // caller - kept under the install id the SITE names (as always here)
+    if Length(Install.Secret) <> 64 then
+    begin
+      Log('pairing: a ticket from %s was good, but the link site gave no secret - it needs updating',
+        [ACall.From]);
+      SendError(AResponse, 403, 'the link site gave no secret for the ticket - it needs updating');
+      Exit;
+    end;
+    Token := LinkTicketToken(Install.Secret, FSettings.Id, CleanId(Install.InstallId));
+    FSettings.SetPairing(CleanId(Install.InstallId), Name, Role, 'ticket', Token);
+    Log('pairing: %s (%s) paired by a ticket of the link site as %s (link 2 - no token sent)',
+      [Name, Install.App, Role]);
+    O := TJSONObject.Create;
+    O.Add('ok', True);
+    O.Add('proof', LinkPairedProof(Token, Nonce));
+    O.Add('role', Role);
+    SendJson(AResponse, O);
+    Exit;
+  end;
+  // link 1 (the admin program, ReaderTVOS, ReaderVega until updated): the
+  // token in the answer
   Token := FSettings.AddPairing(CleanId(Install.InstallId), Name, Role, 'ticket');
   Log('pairing: %s (%s) paired by a ticket of the link site as %s', [Name, Install.App, Role]);
   O := TJSONObject.Create;
