@@ -3,7 +3,11 @@
 
   Plain HTTP on the home network, as the link is. Every call BLOCKS, for
   ADMIN_TIMEOUT at most: the admin program calls from its own window's
-  thread (a server on the same network answers in milliseconds).
+  thread (a server on the same network answers in milliseconds). A call
+  that makes the SERVER ask somebody else is given that somebody's time
+  (delivery 29 - ADMIN_TIMEOUT_READER, ADMIN_TIMEOUT_SITE): with 4 s for
+  all of them the window said "not reached" of a server that was still
+  asking, and then did what it was asked.
 
   LINK 2 (delivery 28 - epubunum's notes/Link-protocol.md 12): the server
   proves it holds this program's pairing (Prove, bound to the address
@@ -12,7 +16,12 @@
   nonce and the token made at both ends (PairTicket), the admin token is
   proved, never sent (Adopt). Before 28 the token went in every call, in
   the clear, to whatever answered at the address with the server's id -
-  which any device on the network can announce. *)
+  which any device on the network can announce.
+
+  A signed call's BODY is named in its address (delivery 29): body=<its
+  SHA-256>, added by Call - the proof signs the address, so the body is
+  the one that was sent or the server refuses it. An answer is read to
+  ANSWER_MOST bytes and no further. *)
 unit uAdminClient;
 
 {$mode objfpc}{$H+}
@@ -25,6 +34,15 @@ uses
 const
   { How long the server may take to be reached, and to answer, ms. }
   ADMIN_TIMEOUT = 4000;
+  { ... to answer a call that makes it ask a reader (/admin/reader/pair,
+    .../confirm): the server gives the reader 5 s to be reached and 5 s to
+    answer (uReaders' READER_TIMEOUT), ms. }
+  ADMIN_TIMEOUT_READER = 12000;
+  { ... to answer a call that makes it ask the link site
+    (/admin/site/activate: up to three calls to the site, which mostly
+    answers within a second - and may take 15 s to be reached and 15 s to
+    answer, each), ms. }
+  ADMIN_TIMEOUT_SITE = 60000;
   { The first build of bookmanagerd that takes this program's link 2:
     signed /admin/ calls, /admin/adopt, a ticket's nonce for the admin. }
   ADMIN_SERVER_BUILD = 28;
@@ -75,8 +93,10 @@ type
     { Backing field of Why. }
     FWhy: string;
     { One call as it is: signed when ASigned (the session kept), else
-      with no proof and no token. As Call. }
-    function Send(const AMethod, APath, ABody: string; ASigned: Boolean): TJSONObject;
+      with no proof and no token. ATimeout: how long the answer may take,
+      ms (the server is reached within ADMIN_TIMEOUT whatever it is). As
+      Call. }
+    function Send(const AMethod, APath, ABody: string; ASigned: Boolean; ATimeout: Integer): TJSONObject;
     { Whether AInfo (/info's answer) is the server this program can talk
       to: headless, link 2, build ADMIN_SERVER_BUILD or later, the id
       ServerId. False: Why says why. }
@@ -95,8 +115,11 @@ type
       proved again and the call made once more. Raises EAdmin when the
       server was not reached, did not answer JSON, answered another
       status than 200 or said ok false. APath begins with '/' and carries
-      its query; ABody is a POST's JSON ('' = none). }
-    function Call(const AMethod, APath: string; const ABody: string = ''): TJSONObject;
+      its query; ABody is a POST's JSON ('' = none) - a signed call's body
+      is named in the address sent (body=<SHA-256>, delivery 29).
+      ATimeout: how long the answer may take, ms. }
+    function Call(const AMethod, APath: string; const ABody: string = '';
+      ATimeout: Integer = ADMIN_TIMEOUT): TJSONObject;
     { GET /info, nothing asked of it. }
     function Info: TJSONObject;
     { Whether the server is one this program can talk to (Fits). }
@@ -267,10 +290,11 @@ begin
   FServerId := CleanId(AServerId);
 end;
 
-function TAdminClient.Send(const AMethod, APath, ABody: string; ASigned: Boolean): TJSONObject;
+function TAdminClient.Send(const AMethod, APath, ABody: string; ASigned: Boolean; ATimeout: Integer): TJSONObject;
 var
   Http: TFPHTTPClient;
-  Source, Answer: TStringStream;
+  Source: TStringStream;
+  Answer: TCappedStream;
   Text, Reason, Nonce: string;
   HttpStatus: Integer;
 begin
@@ -279,11 +303,13 @@ begin
   Text := '';
   Http := TFPHTTPClient.Create(nil);
   Source := TStringStream.Create(ABody);
-  Answer := TStringStream.Create('');
+  // (never an answer without end: /info is asked of whatever is at the
+  // address, before it has proved anything - delivery 29)
+  Answer := TCappedStream.Create(ANSWER_MOST);
   try
     try
       Http.ConnectTimeout := ADMIN_TIMEOUT;
-      Http.IOTimeout := ADMIN_TIMEOUT;
+      Http.IOTimeout := ATimeout;
       // link 2 (12b): the session and a proof of the token in place of the
       // token - the target signed as it goes out (fphttpclient writes the
       // path and query it is given)
@@ -305,7 +331,7 @@ begin
       // every status is an answer here: the server's reason is in its JSON
       Http.HTTPMethod(AMethod, Format('http://%s:%d%s', [FHost, FPort, APath]), Answer, []);
       HttpStatus := Http.ResponseStatusCode;
-      Text := Answer.DataString;
+      Text := Answer.AsText;
     except
       on E: Exception do
         raise EAdmin.Create(0, Format('%s:%d was not reached: %s', [FHost, FPort, E.Message]));
@@ -330,10 +356,23 @@ begin
   end;
 end;
 
-function TAdminClient.Call(const AMethod, APath: string; const ABody: string): TJSONObject;
+function TAdminClient.Call(const AMethod, APath: string; const ABody: string; ATimeout: Integer): TJSONObject;
+var
+  Target: string;
 begin
+  // the body named in the address, which is what the proof signs (delivery
+  // 29): whoever sits between this program and the server cannot send
+  // other settings under our proof
+  Target := APath;
+  if ABody <> '' then
+  begin
+    if Pos('?', Target) > 0 then
+      Target := Target + '&body=' + LinkBodyDigest(ABody)
+    else
+      Target := Target + '?body=' + LinkBodyDigest(ABody);
+  end;
   try
-    Result := Send(AMethod, APath, ABody, (FSession <> '') and (FToken <> ''));
+    Result := Send(AMethod, Target, ABody, (FSession <> '') and (FToken <> ''), ATimeout);
   except
     on E: EAdmin do
     begin
@@ -343,7 +382,7 @@ begin
       begin
         if Prove <> prProved then
           raise EAdmin.Create(401, FWhy);
-        Result := Send(AMethod, APath, ABody, True);
+        Result := Send(AMethod, Target, ABody, True, ATimeout);
       end
       else
         raise;
@@ -359,7 +398,7 @@ end;
 
 function TAdminClient.Info: TJSONObject;
 begin
-  Result := Send('GET', '/info', '', False);
+  Result := Send('GET', '/info', '', False, ADMIN_TIMEOUT);
 end;
 
 function TAdminClient.Fits(AInfo: TJSONObject): Boolean;
@@ -422,7 +461,7 @@ begin
     Exit(prNotPaired);
   end;
   Nonce := NewToken;
-  Answer := Send('GET', '/info?client=' + UrlEncode(FClientId) + '&nonce=' + Nonce, '', False);
+  Answer := Send('GET', '/info?client=' + UrlEncode(FClientId) + '&nonce=' + Nonce, '', False, ADMIN_TIMEOUT);
   try
     if not Fits(Answer) then
       Exit(prRefused);
@@ -463,7 +502,7 @@ begin
   // the ticket with a nonce (12c): what comes back is a proof, never a
   // token - whoever passed the ticket on learns nothing
   Answer := Send('POST', '/pair/ticket?client=' + UrlEncode(FClientId) + '&ticket=' + UrlEncode(ATicket) +
-    '&nonce=' + Nonce, '', False);
+    '&nonce=' + Nonce, '', False, ADMIN_TIMEOUT_SITE);
   try
     if JStr(Answer, 'token') <> '' then
       raise EAdmin.Create(0, 'the server answered a token in place of a proof - it needs updating');
@@ -487,7 +526,7 @@ begin
   Nonce := NewToken;
   Made := LinkAdminToken(AAdminToken, FServerId, FClientId);
   Answer := Send('POST', '/admin/adopt?client=' + UrlEncode(FClientId) + '&nonce=' + Nonce + '&proof=' +
-    LinkAdminProof(AAdminToken, FServerId, FClientId, Nonce), '', False);
+    LinkAdminProof(AAdminToken, FServerId, FClientId, Nonce), '', False, ADMIN_TIMEOUT);
   try
     if not SameSecret(LowerCase(JStr(Answer, 'proof')), LinkPairedProof(Made, Nonce)) then
       raise EAdmin.Create(0, 'the server did not prove the pairing - nothing was kept');

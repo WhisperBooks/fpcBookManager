@@ -319,6 +319,7 @@ destructor TBonjourAdvert.Destroy;
 var
   S: PAdvertSignal;
   Answered: Boolean;
+  I: Integer;
 {$endif}
 begin
   {$ifdef windows}
@@ -326,14 +327,28 @@ begin
   Answered := True;
   if FRegistered then
   begin
-    // the registration's own answer first, so that the next one is the
-    // deregistration's
+    // the registration's own answer first
     if S^.Came < 1 then
       WaitForSingleObject(S^.Done, BONJOUR_WAIT_MS);
     ResetEvent(S^.Done);
     // the goodbye on the network; Windows answers on its thread
     if GDeRegister(PDnsServiceRegisterRequest(FRequest), nil) = DNS_REQUEST_PENDING then
-      Answered := WaitForSingleObject(S^.Done, BONJOUR_WAIT_MS) = WAIT_OBJECT_0;
+    begin
+      // BOTH answers must have come before anything they touch is freed
+      // (delivery 29): the event alone said "one came" - a registration's
+      // answer that came late was taken for the deregistration's, and the
+      // signal and the instance freed under the answer still to come
+      for I := 1 to BONJOUR_WAIT_MS div 50 do
+      begin
+        if S^.Came >= 2 then
+          Break;
+        WaitForSingleObject(S^.Done, 50);
+      end;
+      Answered := S^.Came >= 2;
+    end
+    else
+      // no deregistration on its way: only the registration's answer
+      Answered := S^.Came >= 1;
   end;
   // a callback still to come must find its signal and its instance: both
   // are left behind then (a few bytes, once)

@@ -82,6 +82,7 @@ begin
   WriteLn('  --code-pairing on|off             whether a reader may pair with a 6-digit code');
   WriteLn('  --activate KEY                    join your account: KEY is made at ', LINK_SITE_URL);
   WriteLn('  --label TEXT                      with --activate: what the site calls this server');
+  WriteLn('  --new-id                          with --activate, when it says so: a new id (readers pair again)');
   WriteLn('  --admin-token                     make a token to type into the admin program, and show it');
   WriteLn('  --no-admin-token                  take that token away again');
   WriteLn('  --port N                          the first HTTP port tried (default 47821; from the next start)');
@@ -256,6 +257,14 @@ begin
   Readers := TReaders.Create(ASettings);
   Server := TBookServer.Create(ASettings, Books, Readers);
   Port := Server.Start;
+  // where the command line finds this server (delivery 29): the first
+  // port of the settings may be changed for the NEXT start while it runs
+  try
+    ASettings.SetListening(Port);
+  except
+    on E: Exception do
+      Log('settings: %s - the command line may not find this server', [E.Message]);
+  end;
   Log('link: "%s" (%s) at %s:%d', [ASettings.Name, ASettings.Id, PrimaryAddress, Port]);
   if ASettings.AdminToken <> '' then
     Log('admin: an admin token is set');
@@ -305,7 +314,7 @@ var
   NewPort: Integer;
   Adds, Removes, Folders: TStringDynArray;
   NickGiven, TokenNew, TokenNone, LabelGiven, WantShow, WantAvahi, WantServer, WantStatus, WantInstall,
-    WantUninstall, HasChange: Boolean;
+    WantUninstall, HasChange, NewIdGiven: Boolean;
   Config, Answer: TJSONObject;
   A: TJSONArray;
 
@@ -325,8 +334,19 @@ end;
 { Ends with AWhy said. }
 procedure Fail(const AWhy: string);
 begin
+  // (the log's lines first: its writer is a thread of its own)
+  LogFlush(1000);
   WriteLn('bookmanagerd: ', AWhy);
   Halt(2);
+end;
+
+{ --status' last line: whether the service is installed. }
+procedure SayService;
+begin
+  if ServiceInstalled then
+    WriteLn('service    installed (systemctl status ', SERVICE_NAME, ')')
+  else
+    WriteLn('service    not installed (sudo bookmanagerd --install-service starts it with the computer)');
 end;
 
 begin
@@ -334,6 +354,15 @@ begin
   // names of files and folders are UTF-8 here, as in the link's JSON
   SetMultiByteConversionCodePage(CP_UTF8);
   SetMultiByteRTLFileSystemCodePage(CP_UTF8);
+  {$endif}
+  {$ifdef unix}
+  // a connection the other end has closed is an error where it is written,
+  // not the end of the program (delivery 29). fphttpserver asks for that
+  // itself on Linux and FreeBSD only, fphttpclient and OpenSSL nowhere:
+  // on macOS a player that hung up in the middle of a book ended the
+  // server, on Linux a reader or the link site could (systemd ignores the
+  // signal for its services - a server started by hand had nobody)
+  fpSignal(SIGPIPE, SignalHandler(SIG_IGN));
   {$endif}
   // nothing asked: what it takes (delivery 23 - serving is --server)
   if ParamCount = 0 then
@@ -361,6 +390,7 @@ begin
   WantStatus := False;
   WantInstall := False;
   WantUninstall := False;
+  NewIdGiven := False;
   // what is asked, all of it first
   I := 1;
   while I <= ParamCount do
@@ -437,6 +467,8 @@ begin
       SiteLabel := Trim(Next);
       LabelGiven := True;
     end
+    else if Arg = '--new-id' then
+      NewIdGiven := True
     else if Arg = '--admin-token' then
       TokenNew := True
     else if Arg = '--no-admin-token' then
@@ -471,6 +503,24 @@ begin
   end;
   if ServiceUser <> '' then
     Fail('--user goes with --install-service');
+  if NewIdGiven and (ActivationKey = '') then
+    Fail('--new-id goes with --activate KEY');
+
+  // only looked at (--show, --status, --avahi), and there are no settings
+  // yet: none are made for it (delivery 29 - a look made a settings file
+  // with a new id, for whoever looked: root's, with sudo)
+  if not HasChange and not WantServer and not FileExists(ExpandFileName(ConfigFile)) and
+    not FileExists(ExpandFileName(ConfigFile) + '.tmp') then
+  begin
+    if WantAvahi then
+      Fail('there are no settings yet (' + ExpandFileName(ConfigFile) + '): --avahi prints the name, the id ' +
+        'and the port of a server that has been started once, or been given a setting');
+    WriteLn('running    no - and no settings yet (', ExpandFileName(ConfigFile), '): the first --server, or ',
+      'the first setting, makes them');
+    if WantStatus then
+      SayService;
+    Halt(0);
+  end;
 
   Settings := nil;
   try
@@ -515,7 +565,9 @@ begin
         ExitCode := 1;
       end;
     end;
-    // threads still listen: no unit's clean-up, the process just ends
+    // threads still listen: no unit's clean-up, the process just ends -
+    // once the log's last lines are on the console
+    LogFlush(2000);
     Halt(ExitCode);
   end;
 
@@ -612,6 +664,8 @@ begin
           Value := '/admin/site/activate?key=' + UrlEncode(ActivationKey);
           if LabelGiven then
             Value := Value + '&label=' + UrlEncode(SiteLabel);
+          if NewIdGiven then
+            Value := Value + '&newid=1';
           Answer := ControlCall(Settings, Port, 'POST', Value, '', True);
           try
             WriteLn('activated - the server is known to the link site; the log says what it said');
@@ -670,7 +724,7 @@ begin
         begin
           if not LabelGiven then
             SiteLabel := Settings.SiteLabel;
-          WriteLn(Activate(Settings, ActivationKey, SiteLabel));
+          WriteLn(Activate(Settings, ActivationKey, SiteLabel, NewIdGiven));
         end;
         WriteLn('(not running here: kept for its next start)');
       end;
@@ -703,12 +757,8 @@ begin
         Show(Settings);
     end;
     if WantStatus then
-    begin
-      if ServiceInstalled then
-        WriteLn('service    installed (systemctl status ', SERVICE_NAME, ')')
-      else
-        WriteLn('service    not installed (sudo bookmanagerd --install-service starts it with the computer)');
-    end;
+      SayService;
   end;
+  LogFlush(2000);
   Halt(0);
 end.

@@ -64,14 +64,46 @@ const
   { A pairing that may also manage the server. }
   ROLE_ADMIN = 'admin';
 
+  { How deep the arrays and objects of a JSON text may be nested before
+    ParseJsonObject refuses it (delivery 29): fpjson's parser calls itself
+    once a level and has no limit of its own - a megabyte of "[" from a
+    stranger ended the thread's stack, and the program. }
+  JSON_DEPTH_MOST = 64;
+  { Most bytes read of an answer of a program that has proved nothing yet (a
+    reader asked to pair - delivery 29). }
+  ANSWER_MOST_STRANGER = 64 * 1024;
+  { Most bytes read of any other answer (the server's state, its log). }
+  ANSWER_MOST = 4 * 1024 * 1024;
+
+type
+  { A stream that takes so many bytes and no more (delivery 29): what
+    somebody else answers is written into one, so that an answer without
+    end is an error and not all the memory there is. }
+  TCappedStream = class(TMemoryStream)
+  private
+    { Most bytes taken. }
+    FMost: Int64;
+  public
+    { A stream of AMost bytes at most.
+      @param(AMost  the most bytes it takes) }
+    constructor Create(AMost: Int64);
+    { Takes the bytes, or raises EStreamError when they would be more than
+      the stream takes. }
+    function Write(const Buffer; Count: LongInt): LongInt; override;
+    { What was written, as text.
+      @returns(the bytes as a string) }
+    function AsText: string;
+  end;
+
 { A new id: a GUID, lower case, with its hyphens, without braces - as
   epubunum's Delphi programs write theirs, and as the link site wants an
   install id. }
 function NewLinkId: string;
 
 { A new token: 32 hex digits, lower case - 16 bytes of the system's
-  random source (Unix: /dev/urandom, delivery 24; Windows: a GUID, which
-  is its random source's). }
+  random source (Unix: /dev/urandom, delivery 24; Windows: BCryptGenRandom,
+  delivery 29 - a GUID has 122 random bits and is promised to be unique,
+  not to be a secret). }
 function NewToken: string;
 
 { A name or an id somebody else gave, safe to keep, to show and to log:
@@ -101,8 +133,16 @@ function UrlDecode(const S: string): string;
   there. }
 function QueryValue(const AQuery, AName: string): string;
 
-{ A JSON object out of a text: nil when the text is not one. The caller
-  frees it. }
+{ Whether the arrays and objects of the JSON text AText are nested deeper
+  than AMost (delivery 29). Counted without parsing: brackets outside
+  strings.
+  @param(AText  the text)
+  @param(AMost  the deepest that is taken)
+  @returns(True when it goes deeper) }
+function JsonTooDeep(const AText: string; AMost: Integer): Boolean;
+
+{ A JSON object out of a text: nil when the text is not one, or is nested
+  deeper than JSON_DEPTH_MOST. The caller frees it. }
 function ParseJsonObject(const AText: string): TJSONObject;
 
 { A string of a JSON object; ADefault when it is not there or not a
@@ -225,6 +265,14 @@ function LinkAdminToken(const AAdminToken, AServerId, AClientId: string): string
   @returns(the proof) }
 function LinkControlProof(const ALocalToken, AServerId, ANonce, AAddress: string): string;
 
+{ What stands for a call's body in its address (delivery 29): the SHA-256
+  of its bytes, 64 lower-case hex digits. A signed /admin/ call that has a
+  body carries it as body=<this> - the address is what the proof signs, so
+  the body cannot be changed on the way.
+  @param(ABody  the body as it is sent)
+  @returns(the digest) }
+function LinkBodyDigest(const ABody: string): string;
+
 { Checks the link's HMACs against epubunum's notes/Link-protocol.md test
   vectors (12a, 12c), after uSha256's own.
   @param(AWhy  the first that failed)
@@ -252,14 +300,34 @@ begin
   Result := CleanId(GUIDToString(G));
 end;
 
-{$ifdef unix}
+{$ifdef windows}
+{ bcrypt.dll's BCryptGenRandom, under a name of its own (delivery 29):
+  ACount random bytes into ABuffer; 0 = done. With AFlags 2
+  (BCRYPT_USE_SYSTEM_PREFERRED_RNG) it wants no algorithm (nil). Windows 7
+  and later. }
+function WinRandom(AAlgorithm: Pointer; ABuffer: PByte; ACount, AFlags: LongWord): Longint; stdcall;
+  external 'bcrypt' name 'BCryptGenRandom';
+{$endif}
+
 { ACount bytes of the system's random source into ABuffer. Raises when it
-  cannot be read: a secret is never made of anything else (off Linux,
-  Free Pascal 3.2.2's CreateGUID falls back on Random - delivery 24). }
+  gives none: a secret is never made of anything else (off Linux, Free
+  Pascal 3.2.2's CreateGUID falls back on Random - delivery 24). Unix:
+  /dev/urandom. Windows: BCryptGenRandom (delivery 29). Any other system:
+  a GUID's bytes, as before. }
 procedure SystemRandom(out ABuffer; ACount: Integer);
+{$ifdef unix}
 var
   F: TFileStream;
+{$else}
+{$ifndef windows}
+var
+  G: TGUID;
+  P: PByte;
+  I: Integer;
+{$endif}
+{$endif}
 begin
+  {$ifdef unix}
   try
     F := TFileStream.Create('/dev/urandom', fmOpenRead or fmShareDenyNone);
     try
@@ -271,24 +339,36 @@ begin
     on E: Exception do
       raise Exception.Create('no random bytes could be read (/dev/urandom): ' + E.Message);
   end;
+  {$else}
+  {$ifdef windows}
+  if WinRandom(nil, PByte(@ABuffer), LongWord(ACount), 2) <> 0 then
+    raise Exception.Create('no random bytes could be had (BCryptGenRandom)');
+  {$else}
+  P := PByte(@ABuffer);
+  I := 0;
+  while I < ACount do
+  begin
+    if CreateGUID(G) <> 0 then
+      raise Exception.Create('no random bytes could be had');
+    if ACount - I >= SizeOf(G) then
+      Move(G, P[I], SizeOf(G))
+    else
+      Move(G, P[I], ACount - I);
+    Inc(I, SizeOf(G));
+  end;
+  {$endif}
+  {$endif}
 end;
-{$endif}
 
 function NewToken: string;
-{$ifdef unix}
 var
   B: array[0..15] of Byte;
   I: Integer;
-{$endif}
 begin
-  {$ifdef unix}
   SystemRandom(B, SizeOf(B));
   Result := '';
   for I := Low(B) to High(B) do
     Result := Result + LowerCase(IntToHex(B[I], 2));
-  {$else}
-  Result := StringReplace(NewLinkId, '-', '', [rfReplaceAll]);
-  {$endif}
 end;
 
 function Tidy(const AText: string): string;
@@ -313,23 +393,11 @@ begin
 end;
 
 function NewPairCode: string;
-{$ifdef unix}
 var
   N: LongWord;
-{$else}
-var
-  G: TGUID;
-{$endif}
 begin
-  {$ifdef unix}
   SystemRandom(N, SizeOf(N));
   Result := Format('%.6d', [Integer(N mod 1000000)]);
-  {$else}
-  if CreateGUID(G) <> 0 then
-    raise Exception.Create('no code could be made');
-  // the first 32 bits of a random GUID are all random
-  Result := Format('%.6d', [Integer(G.D1 mod 1000000)]);
-  {$endif}
 end;
 
 function SameSecret(const A, B: string): Boolean;
@@ -408,12 +476,52 @@ begin
   end;
 end;
 
+function JsonTooDeep(const AText: string; AMost: Integer): Boolean;
+var
+  I, Depth: Integer;
+  InText: Boolean;
+begin
+  Result := False;
+  Depth := 0;
+  InText := False;
+  I := 1;
+  while I <= Length(AText) do
+  begin
+    if InText then
+    begin
+      // (a backslash takes the character after it with it: \" is no end)
+      if AText[I] = '\' then
+        Inc(I)
+      else if AText[I] = '"' then
+        InText := False;
+    end
+    else
+      case AText[I] of
+        '"':
+          InText := True;
+        '[', '{':
+          begin
+            Inc(Depth);
+            if Depth > AMost then
+              Exit(True);
+          end;
+        ']', '}':
+          if Depth > 0 then
+            Dec(Depth);
+      end;
+    Inc(I);
+  end;
+end;
+
 function ParseJsonObject(const AText: string): TJSONObject;
 var
   Data: TJSONData;
 begin
   Result := nil;
   if Trim(AText) = '' then
+    Exit;
+  // never handed to the parser when it would go too deep (delivery 29)
+  if JsonTooDeep(AText, JSON_DEPTH_MOST) then
     Exit;
   Data := nil;
   try
@@ -482,6 +590,7 @@ function ParseByteRange(const ARange: string; ALength: Int64; out AFirst, ALast:
 var
   S, A, B: string;
   P: Integer;
+  N: Int64;
 begin
   Result := False;
   AFirst := 0;
@@ -501,10 +610,15 @@ begin
   B := Trim(Copy(S, P + 1, MaxInt));
   if A = '' then
   begin
-    // the last N bytes
-    AFirst := ALength - StrToInt64Def(B, 0);
-    if AFirst < 0 then
-      AFirst := 0;
+    // the last N bytes - N looked at before anything is taken from the
+    // length with it (delivery 29: a caller's number is checked first)
+    N := StrToInt64Def(B, 0);
+    if N <= 0 then
+      Exit;
+    if N >= ALength then
+      AFirst := 0
+    else
+      AFirst := ALength - N;
   end
   else
   begin
@@ -663,6 +777,34 @@ function LinkControlProof(const ALocalToken, AServerId, ANonce, AAddress: string
 begin
   Result := LinkHmac(LowerCase(Trim(ALocalToken)), 'bookmanagerd control ' + LowerCase(AServerId) + ' ' +
     LowerCase(ANonce) + ' ' + AAddress);
+end;
+
+function LinkBodyDigest(const ABody: string): string;
+begin
+  Result := Sha256Hex(ABody);
+end;
+
+{ TCappedStream }
+
+constructor TCappedStream.Create(AMost: Int64);
+begin
+  inherited Create;
+  FMost := AMost;
+end;
+
+function TCappedStream.Write(const Buffer; Count: LongInt): LongInt;
+begin
+  if (Count > 0) and (Position + Count > FMost) then
+    raise EStreamError.CreateFmt('an answer of more than %d bytes', [FMost]);
+  Result := inherited Write(Buffer, Count);
+end;
+
+function TCappedStream.AsText: string;
+begin
+  Result := '';
+  SetLength(Result, Size);
+  if Size > 0 then
+    Move(Memory^, Result[1], Size);
 end;
 
 function LinkSelfTest(out AWhy: string): Boolean;

@@ -7,6 +7,11 @@
   A book is never opened here: title, author and cover are the reader's
   to find in the book itself, as with the Delphi BookManager.
 
+  A name that begins with a dot is neither listed nor served (delivery
+  29), a file or a folder: the "._Title.epub" a Mac leaves beside each
+  book on a USB drive is no book, and ".Trash-1000" holds the ones thrown
+  away. A book folder itself may be so named.
+
   Any thread may call. *)
 unit uLibrary;
 
@@ -67,8 +72,12 @@ type
       downloadable, streamable) and no offers. }
     function BooksJson: string;
     { Whether APath is a book that may be read: an .epub that exists in
-      one of the folders or their sub folders. }
-    function MayGet(const APath: string): Boolean;
+      one of the folders or their sub folders. AFull: the path that was
+      looked at, whole - THE ONE TO OPEN (delivery 29: the path as the
+      caller wrote it was opened, which is not the same text - "~", a
+      backslash and ".." are taken apart on the way to AFull); '' when
+      the answer is False. }
+    function MayGet(const APath: string; out AFull: string): Boolean;
     { How many books the last list had, and their bytes - at once: the
       folders are looked through first only when there is no list (the
       start, SetFolders); an old list is made again in a thread of its
@@ -272,6 +281,20 @@ begin
   Result := True;
 end;
 
+{ Whether no part of APath below the folder ATop (which ends with a
+  delimiter, and which APath is inside) has a name that begins with a dot:
+  what the walk leaves out is not served either (delivery 29). }
+function NoHiddenBelow(const ATop, APath: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := Length(ATop) + 1 to Length(APath) do
+    if (APath[I] = '.') and (APath[I - 1] = PathDelim) then
+      Exit;
+  Result := True;
+end;
+
 type
   { One look through the folders behind Totals' back (freed when done). }
   TRefreshThread = class(TThread)
@@ -289,9 +312,11 @@ type
 constructor TRefreshThread.Create(AOwner: TLibrary);
 begin
   FOwner := AOwner;
-  inherited Create(True);
+  // not Start from in here (delivery 29): a thread that is done at once
+  // freed itself before this constructor had come back. Free Pascal starts
+  // a thread made so once it is whole (TThread.AfterConstruction)
   FreeOnTerminate := True;
-  Start;
+  inherited Create(False);
 end;
 
 procedure TRefreshThread.Execute;
@@ -388,7 +413,9 @@ var
       if FindFirst(IncludeTrailingPathDelimiter(ADir) + '*', FIND_ALL, Rec) = 0 then
         try
           repeat
-            if (Rec.Name = '.') or (Rec.Name = '..') then
+            // '.' and '..' - and every name that begins with a dot, a file's
+            // or a folder's (delivery 29: a Mac's "._Title.epub", the bin)
+            if (Rec.Name = '') or (Rec.Name[1] = '.') then
               Continue;
             Path := IncludeTrailingPathDelimiter(ADir) + Rec.Name;
             // a link is neither followed nor listed: a folder's may lead
@@ -523,13 +550,14 @@ begin
   end;
 end;
 
-function TLibrary.MayGet(const APath: string): Boolean;
+function TLibrary.MayGet(const APath: string; out AFull: string): Boolean;
 var
   Full, Top: string;
   List: TStringDynArray;
   I: Integer;
 begin
   Result := False;
+  AFull := '';
   if (APath = '') or (Pos(#0, APath) > 0) or not SameText(ExtractFileExt(APath), '.epub') then
     Exit;
   Full := ExpandFileName(APath);
@@ -544,8 +572,11 @@ begin
       // alone a link in a book folder (one named x.epub, or a folder linked
       // to "/") served any file the server's user can read - its own
       // settings, with every token, too (delivery 28)
-      if Inside(Top, Full) and NoLinkBelow(Top, Full) then
+      if Inside(Top, Full) and NoHiddenBelow(Top, Full) and NoLinkBelow(Top, Full) then
+      begin
+        AFull := Full;
         Exit(True);
+      end;
     end;
 end;
 

@@ -13,14 +13,26 @@ unit uActivate;
 interface
 
 uses
-  Classes, SysUtils, uSettings;
+  Classes, SysUtils, uSettings, uLinkSite;
+
+type
+  { The link site knows the server's id, and the key it gave for it is not
+    in the settings (delivery 29): only a new id helps, and that is the
+    owner's to say - every reader pairs again after it. Activate raises it
+    unless it was called with ANewId. Its Status is 409. }
+  EActivateNeedsNewId = class(ELinkSite);
 
 { Joins the owner's account: makes the server known to the site first
   when it is not (ALabel = what the owner calls it, '' = nothing), then
   sends the one-time key. What happened, as a line for the log. Raises
   ELinkSite with the site's words when it did not work. BLOCKS (the
-  site's timeouts). }
-function Activate(ASettings: TSettings; const AActivationKey, ALabel: string): string;
+  site's timeouts).
+  ANewId: when the site knows this id already and its key is lost, a new
+  id may be made - EVERY PAIRING IS DROPPED with the old one. Without it
+  that case raises EActivateNeedsNewId and nothing is changed (delivery
+  29: it was done unasked, and a first activation whose answer was lost on
+  the way was enough to get there at the second try). }
+function Activate(ASettings: TSettings; const AActivationKey, ALabel: string; ANewId: Boolean = False): string;
 
 { Asks the site whether an account has the server and keeps the answer;
   a site that is not reached changes nothing. BLOCKS. }
@@ -33,7 +45,7 @@ procedure AskClaimedInBackground(ASettings: TSettings);
 implementation
 
 uses
-  SyncObjs, uLinkCommon, uLinkSite, uLog;
+  SyncObjs, uLinkCommon, uLog;
 
 var
   { One activation at a time (delivery 28): two at once on a server not
@@ -59,9 +71,10 @@ type
 constructor TClaimThread.Create(ASettings: TSettings);
 begin
   FSettings := ASettings;
-  inherited Create(True);
+  // (not Start from in here - delivery 29, as uLibrary's TRefreshThread:
+  // Free Pascal starts it once the constructor is done)
   FreeOnTerminate := True;
-  Start;
+  inherited Create(False);
 end;
 
 procedure TClaimThread.Execute;
@@ -80,7 +93,7 @@ begin
 end;
 
 { Activate's work; ActivateLock is held. }
-function ActivateLocked(ASettings: TSettings; const AActivationKey, ALabel: string): string;
+function ActivateLocked(ASettings: TSettings; const AActivationKey, ALabel: string; ANewId: Boolean): string;
 var
   Site: TLinkSite;
   Key: string;
@@ -98,10 +111,17 @@ begin
         begin
           if E.Status <> 409 then
             raise;
-          // the site knows this id and its key was lost (the settings
-          // were reset): only a new id helps - and with it every reader
-          // pairs again
-          Log('link site: this id is registered and its key is lost - a new id is made; readers must pair again');
+          // the site knows this id and its key is not here (the settings
+          // were reset - or an activation before this one reached the site
+          // and its answer never came back): only a new id helps, and with
+          // it every reader pairs again. Never unasked (delivery 29)
+          if not ANewId then
+            raise EActivateNeedsNewId.Create(409, 'the link site knows this server''s id already, and the key ' +
+              'it gave for it is not in the settings (the settings were reset, or an earlier activation''s ' +
+              'answer was lost). Only a new id helps - and every reader paired with this server must then ' +
+              'pair again: bookmanagerd --activate KEY --new-id (in the admin program: answer Yes)');
+          Log('link site: this id is registered and its key is lost - a new id is made, as asked; readers ' +
+            'must pair again');
           ASettings.NewId;
           FreeAndNil(Site);
           Site := TLinkSite.Create(APP_SERVER, ASettings.Id, '', ASettings.SiteUrl);
@@ -133,11 +153,11 @@ begin
   end;
 end;
 
-function Activate(ASettings: TSettings; const AActivationKey, ALabel: string): string;
+function Activate(ASettings: TSettings; const AActivationKey, ALabel: string; ANewId: Boolean): string;
 begin
   ActivateLock.Enter;
   try
-    Result := ActivateLocked(ASettings, AActivationKey, ALabel);
+    Result := ActivateLocked(ASettings, AActivationKey, ALabel, ANewId);
   finally
     ActivateLock.Leave;
   end;

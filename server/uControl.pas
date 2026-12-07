@@ -1,8 +1,8 @@
 (* uControl - bookmanagerd run again while its server runs (delivery 23).
 
   The command line finds the server running on this computer (its /info
-  on 127.0.0.1, at the first port of the settings or up to nine above it,
-  with the settings' id) and sends it the change - the calls the admin
+  on 127.0.0.1, at the port the settings say it last listened on, at their
+  first port or up to nine above it, with the settings' id) and sends it the change - the calls the admin
   program makes, with the command line's own token (TSettings.LocalToken:
   in the settings file, which only the server's user reads; the server
   takes it from this computer only). *)
@@ -51,7 +51,7 @@ function ControlCall(ASettings: TSettings; APort: Integer; const AMethod, APath,
 implementation
 
 uses
-  fphttpclient, uLinkCommon;
+  Types, fphttpclient, uLinkCommon;
 
 const
   { Waiting for /info while looking for the server (ms): it is this
@@ -68,11 +68,13 @@ function Fetch(APort: Integer; const AMethod, APath, AToken, ABody: string; ATim
   out AStatus: Integer): string;
 var
   Http: TFPHTTPClient;
-  Answer: TStringStream;
+  Answer: TCappedStream;
 begin
   AStatus := 0;
   Http := TFPHTTPClient.Create(nil);
-  Answer := TStringStream.Create('');
+  // (what listens on a port of this computer need not be the server: no
+  // answer is read without end - delivery 29)
+  Answer := TCappedStream.Create(ANSWER_MOST);
   try
     Http.ConnectTimeout := ATimeout;
     Http.IOTimeout := ATimeout;
@@ -95,25 +97,49 @@ begin
       end;
     end;
     AStatus := Http.ResponseStatusCode;
-    Result := Answer.DataString;
+    Result := Answer.AsText;
   finally
     Answer.Free;
     Http.Free;
   end;
 end;
 
+{ The ports ASettings' server may be listening on: the one it last
+  listened on first (the settings' "listening" - delivery 29: after --port
+  the first port is the NEXT start's, and the server still running on the
+  old one was looked for at the new one, not found, and its settings file
+  changed behind its back), then the first port and the nine above it. }
+function PortsToTry(ASettings: TSettings): TIntegerDynArray;
+var
+  P: Integer;
+begin
+  Result := nil;
+  if ASettings.Listening > 0 then
+  begin
+    SetLength(Result, 1);
+    Result[0] := ASettings.Listening;
+  end;
+  for P := ASettings.Port to ASettings.Port + 9 do
+    if (P <= 65535) and (P <> ASettings.Listening) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := P;
+    end;
+end;
+
 function RunningPort(ASettings: TSettings): Integer;
 var
-  P, Status: Integer;
+  P, K, Status: Integer;
+  Ports: TIntegerDynArray;
   Info: TJSONObject;
   Text, Nonce: string;
 begin
   Result := 0;
   Nonce := NewToken;
-  for P := ASettings.Port to ASettings.Port + 9 do
+  Ports := PortsToTry(ASettings);
+  for K := 0 to High(Ports) do
   begin
-    if P > 65535 then
-      Break;
+    P := Ports[K];
     try
       Text := Fetch(P, 'GET', '/info?control=' + Nonce, '', '', LOOK_TIMEOUT, Status);
     except
@@ -146,15 +172,16 @@ end;
 
 function OtherPort(ASettings: TSettings): Integer;
 var
-  P, Status: Integer;
+  P, K, Status: Integer;
+  Ports: TIntegerDynArray;
   Info: TJSONObject;
   Text: string;
 begin
   Result := 0;
-  for P := ASettings.Port to ASettings.Port + 9 do
+  Ports := PortsToTry(ASettings);
+  for K := 0 to High(Ports) do
   begin
-    if P > 65535 then
-      Break;
+    P := Ports[K];
     try
       Text := Fetch(P, 'GET', '/info', '', '', LOOK_TIMEOUT, Status);
     except

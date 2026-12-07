@@ -178,6 +178,10 @@ uses
 {$warn 5024 off}
 {$endif}
 
+const
+  { Most bytes of an answer of the site that are read. }
+  SITE_ANSWER_MOST = 1024 * 1024;
+
 { A site's address taken apart: https or http, the host (lower case),
   the port (443 or 80 when none is written) and what follows it ('' or
   '/...'). False when it is not such an address. }
@@ -254,8 +258,6 @@ function SiteHttpReadData(ARequest: Pointer; ABuffer: Pointer; AToRead: LongWord
 function SiteHttpCloseHandle(AHandle: Pointer): LongBool; stdcall; external 'winhttp' name 'WinHttpCloseHandle';
 
 const
-  { Most bytes of an answer of the site that are read. }
-  SITE_ANSWER_MOST = 1024 * 1024;
   { WINHTTP_FLAG_SECURE: HTTPS - and with it Windows checks the
     certificate (its chain, its dates, its name). }
   SITE_HTTP_SECURE = $00800000;
@@ -568,7 +570,8 @@ end;
 function SitePost(const ASite, APath, AApp, AText: string; out AStatus: Integer): string;
 var
   Client: TFPHTTPClient;
-  Source, Answer: TStringStream;
+  Source: TStringStream;
+  Answer: TCappedStream;
   Gate: TSiteGate;
   Secure: Boolean;
   Host, Base: string;
@@ -582,7 +585,8 @@ begin
   Gate.Host := Host;
   Client := TFPHTTPClient.Create(nil);
   Source := TStringStream.Create(AText);
-  Answer := TStringStream.Create('');
+  // (as on Windows: an answer of the site is a few lines - delivery 29)
+  Answer := TCappedStream.Create(SITE_ANSWER_MOST);
   try
     try
       Client.OnGetSocketHandler := @Gate.GetHandler;
@@ -594,7 +598,7 @@ begin
       // every status is an answer here: the site's reason is in its JSON
       Client.HTTPMethod('POST', ASite + APath, Answer, []);
       AStatus := Client.ResponseStatusCode;
-      Result := Answer.DataString;
+      Result := Answer.AsText;
     except
       on E: Exception do
         if Gate.Why <> '' then

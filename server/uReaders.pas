@@ -115,6 +115,11 @@ implementation
 uses
   DateUtils, fphttpclient, uLinkCommon, uLog;
 
+const
+  { What is said of an id a reader's pairing is not kept under. }
+  NOT_A_READERS_ID = 'that id is paired to manage this server (or is one of the server''s own): a reader is ' +
+    'not paired under it. If it is the admin program''s, end its pairing first.';
+
 { EReader }
 
 constructor EReader.Create(AStatus: Integer; const AText: string);
@@ -227,8 +232,9 @@ begin
   finally
     FLock.Leave;
   end;
+  // (an announcement is anybody's to send: its lines are counted - delivery 29)
   if not Known then
-    Log('readers: "%s" has its link panel open at %s:%d', [APeer.Name, APeer.Host, APeer.Port]);
+    LogStranger('readers: "%s" has its link panel open at %s:%d', [APeer.Name, APeer.Host, APeer.Port]);
 end;
 
 procedure TReaders.Gone(const APeer: TLinkPeer);
@@ -313,7 +319,7 @@ end;
 function TReaders.Post(const APeer: TLinkPeer; const APath: string): TJSONObject;
 var
   Http: TFPHTTPClient;
-  Answer: TStringStream;
+  Answer: TCappedStream;
   Text, Why: string;
   HttpStatus: Integer;
 begin
@@ -321,7 +327,10 @@ begin
   HttpStatus := 0;
   Text := '';
   Http := TFPHTTPClient.Create(nil);
-  Answer := TStringStream.Create('');
+  // what announced itself as a reader has proved nothing: its answer is a
+  // few lines, and no more than that is read (delivery 29 - an answer
+  // without end was read to the end of the memory)
+  Answer := TCappedStream.Create(ANSWER_MOST_STRANGER);
   try
     try
       Http.ConnectTimeout := READER_TIMEOUT;
@@ -331,7 +340,7 @@ begin
       // every status is an answer here: the reader's reason is in its JSON
       Http.HTTPMethod('POST', Format('http://%s:%d%s', [APeer.Host, APeer.Port, APath]), Answer, []);
       HttpStatus := Http.ResponseStatusCode;
-      Text := Answer.DataString;
+      Text := Answer.AsText;
     except
       on E: Exception do
         raise EReader.Create(502, Format('"%s" was not reached at %s:%d: %s', [APeer.Name, APeer.Host,
@@ -361,6 +370,10 @@ var
 begin
   if not Find(AId, Peer) then
     raise EReader.Create(404, 'that reader is not heard now: open its link panel');
+  // an id is anybody's to announce: never one whose pairing MANAGES this
+  // server - the reader's pairing would take its place (delivery 29)
+  if not FSettings.ReaderMayTake(Peer.Id) then
+    raise EReader.Create(403, NOT_A_READERS_ID);
   // client = the name, as every BookManager sends it; id = what a reader
   // should keep the token under
   Post(Peer, '/pair?client=' + UrlEncode(FSettings.Name) + '&id=' + UrlEncode(FSettings.Id)).Free;
@@ -393,6 +406,8 @@ begin
   finally
     FLock.Leave;
   end;
+  if not FSettings.ReaderMayTake(Peer.Id) then
+    raise EReader.Create(403, NOT_A_READERS_ID);
   if (Asked.Id <> AId) or (SecondsBetween(Now, AskedAt) > LINK_PAIR_MINUTES * 60) then
     raise EReader.Create(403, 'ask that reader to pair first ("Ask it to pair"), then type the code it shows');
   if (Asked.Host <> Peer.Host) or (Asked.Port <> Peer.Port) then

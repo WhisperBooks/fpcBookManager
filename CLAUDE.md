@@ -717,4 +717,112 @@ common/uVersion.pas (28), CLAUDE.md.
   an offset past the end answers from 0; header lines of any length and
   any number of connections (fphttpserver's own ReadString).
 
-Last number used: 28
+Delivery 29 (on top of 28): the findings of a third code review
+(2026-12-07, the owner: "Code Review", then "fix all"). NOT COMPILED -
+there was no Free Pascal where it was written, and 28 under it is not
+compiled either. Every FPC name below was read in FPC 3.2.2's own source
+(release_3_2_2); nothing ran. Files: admin/uAdminClient.pas,
+admin/uAdminMain.pas, common/uLinkCommon.pas, common/uLinkSite.pas,
+server/bookmanagerd.lpr, server/uActivate.pas, server/uBonjour.pas,
+server/uControl.pas, server/uLibrary.pas, server/uLog.pas,
+server/uReaders.pas, server/uServer.pas, server/uSettings.pas,
+notes/Admin-protocol.md, README.md, common/uVersion.pas (29), CLAUDE.md.
+- A FORM WITH FILES FILLED THE TEMP FOLDER, for anybody: fphttpserver
+  takes a body apart before OnRequest (httpdefs InitPostVars) and writes
+  each file of a multipart body to GetTempDir; nothing in 3.2.2 deletes
+  it (TRequest.DeleteTempUploadedFiles is protected and never called).
+  TBookConnection.ReadRequestContent refuses "multipart/" before a byte
+  is read; uServer.DropUploads deletes by Files[I].LocalFileName should
+  one come in all the same.
+- uActivate: a 409 of register.php no longer makes a new id by itself
+  (NewId drops every pairing; a first activation whose answer was lost
+  was enough). EActivateNeedsNewId -> /admin/site/activate answers 409;
+  again with &newid=1 (the admin program asks; --activate KEY --new-id).
+- THE COMMAND LINE LOST THE RUNNING SERVER AFTER --port: the first port
+  is saved at once, the server stays on the old one, RunningPort looked
+  from the new one, said "not running" and changed the file behind the
+  server's back. Settings "listening" (TSettings.Listening / SetListening,
+  set by Serve): uControl.PortsToTry looks there first. It is only where
+  to look - the control proof still decides.
+- bookmanagerd.lpr: SIGPIPE ignored (Unix). fphttpserver sets
+  MSG_NOSIGNAL on Linux and FreeBSD only, fphttpclient and OpenSSL
+  nowhere; systemd ignores it for its services, a server started by hand
+  (and every macOS one) had nobody.
+- uLinkCommon: TCappedStream (an answer is read to ANSWER_MOST - 4 MB -
+  or ANSWER_MOST_STRANGER - 64 kB, a reader's - and no further: uReaders,
+  uAdminClient, uControl, uLinkSite on Unix); ParseJsonObject refuses a
+  text nested deeper than JSON_DEPTH_MOST (fpjson's parser calls itself a
+  level, no limit); Windows secrets from BCryptGenRandom (was a GUID);
+  ParseByteRange's "-N" checked before it is subtracted; LinkBodyDigest.
+- A SIGNED /admin/ CALL NAMES ITS BODY IN ITS ADDRESS (body=<SHA-256>):
+  the proof signs the address only. uAdminClient.Call adds it,
+  uServer.HandleRequest checks it (TCall.Signed), 400 when it is not
+  there or not the body's.
+- The admin program: prNotPaired no longer deletes the kept token (it is
+  the word of whatever answers, before any proof); a kept token is
+  offered as an admin token ONCE and only when it is not marked a
+  pairing's ([Link2] in the .ini, written by KeepToken); Call has a
+  timeout - ADMIN_TIMEOUT_READER 12 s (the server gives a reader 5 + 5),
+  ADMIN_TIMEOUT_SITE 60 s (activation, a ticket's check).
+- uLibrary: MayGet gives the path it checked and uServer opens THAT one
+  (ExpandFileName takes "~", a backslash and ".." apart; the raw path
+  was opened); a name that begins with a dot is neither listed nor served
+  (NoHiddenBelow); TRefreshThread and uActivate's TClaimThread no longer
+  Start inside their constructor (FreeOnTerminate, then Create(False):
+  3.2.2 starts a thread from AfterConstruction).
+- uSettings: every change is taken back when it cannot be written
+  (State / SaveOrUndo); ReaderMayTake - a reader's pairing (/pair/confirm
+  with a caller's client=, uReaders with an announced id) is never kept
+  under an id that is paired as admin, nor under ADMIN_TOKEN_ID /
+  LOCAL_CONTROL_ID.
+- uLog: the console is written by a thread of its own (TLogWriter; a
+  console that takes nothing held every thread that logged - LogFlush
+  before the program ends); LogStranger, 20 lines a minute for what
+  callers without a pairing cause (/pair logs a line a CODE, not a call).
+- uBonjour: the destructor waits for BOTH of Windows' answers (Came >= 2)
+  before it frees what they touch. uServer: /admin/token wants new=1 or
+  new=0 (400 else); "port" by JInt. --show / --status / --avahi make no
+  settings file where there is none.
+- BEHAVIOUR THAT CHANGES - TELL THE OWNER:
+  - Both programs go out together again: a server of 29 refuses a
+    settings change (POST /admin/config) of an admin program of 28 - 400,
+    "update the admin program". The admin program 29 works with a server
+    of 28.
+  - Books in a folder whose name begins with a dot (below a book folder)
+    are no longer listed or served.
+  - --activate on a server whose id the site knows and whose key is lost
+    now STOPS and says --new-id; it used to go on and drop the pairings.
+  - /pair is logged once a code, not once a call; the lines strangers
+    cause stop at 20 a minute (one line says so).
+- NOT KNOWN until built (ask for the compiler's messages first - and 28's
+  list above is still open, this is on top of it):
+  - `fpSignal(SIGPIPE, SignalHandler(SIG_IGN))` as written (the RTL's own
+    unix.pp casts SigActionHandler(SIG_IGN); the same idiom).
+  - The BCryptGenRandom declaration (from the C header; bcrypt.dll,
+    Windows 7 and later) - both programs import it on Windows now: if it
+    is wrong, neither starts.
+  - TCappedStream.Write's override (TMemoryStream.Write(const Buffer;
+    Count: LongInt): LongInt - read in classesh.inc), and that
+    TFPHTTPClient writes its answer through it.
+  - EActivateNeedsNewId = class(ELinkSite) made with ELinkSite's
+    constructor; uActivate now uses uLinkSite in its interface.
+  - ARequest.Files[I].LocalFileName, ARequest.ContentType (httpdefs,
+    public there).
+  - uLog's writer: RTLEventCreate / RTLEventWaitFor(event, 500) /
+    RTLEventSetEvent, and a thread made at the first line.
+  - TIntegerDynArray (unit Types) in uControl.
+- TO SEE, in this order (after 28's own list):
+  1. The Pi: `git pull`, `fpc -Fu../common bookmanagerd.lpr`, restart;
+     the log comes as before (the writer); `bookmanagerd --port 47900`,
+     then `bookmanagerd --status` - "running yes" on the OLD port.
+  2. `curl -F f=@/etc/hostname http://<pi>:47821/x` - no answer (the
+     connection closed), and no new file in /tmp.
+  3. The admin program (29) on the Pi: a folder added, the nick set (the
+     signed body); Pair through my account and a reader paired by its
+     code, as before.
+  4. A book folder with `._x.epub` or `.hidden/y.epub` in it: neither in
+     the count.
+- OFFERED, not done: a GitHub Actions job that builds both programs and
+  runs linktest at every push - it would end "NOT COMPILED" for good.
+
+Last number used: 29

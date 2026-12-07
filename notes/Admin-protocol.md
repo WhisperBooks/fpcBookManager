@@ -7,7 +7,12 @@ A change to `/admin/...` changes this note in the same delivery.
 
 Plain HTTP on the home network, the link's port. Every answer is JSON;
 errors are `{"ok":false,"error":"<text>"}` with 400, 401 (no pairing), 403
-(a pairing that only reads), 404, 500.
+(a pairing that only reads), 404, 409, 500.
+
+A request's body is JSON, 1 MB at most. A `multipart/...` body (a form
+with files) is not read: the connection is closed without an answer
+(delivery 29 - fphttpserver wrote each such file to the temp folder
+before any call was looked at, and never deleted it).
 
 ## What differs from a BookManager with a window
 
@@ -28,7 +33,10 @@ errors are `{"ok":false,"error":"<text>"}` with 400, 401 (no pairing), 403
   characters is 403 at once and is not counted; 429 after 5 tickets the
   site refused in a minute from one address, or 30 from all of them
   (delivery 24).
-- `POST /pair/confirm` is 403 too while pairing by the code is turned off.
+- `POST /pair/confirm` is 403 too while pairing by the code is turned off -
+  and when `client` is an id that is paired to MANAGE the server, or one
+  of the server's own two (`admin-token`, `command-line`): a reader's
+  pairing never takes an admin's place (delivery 29). The code stays good.
 - `/upload`, `/upload/check`: 507. `/taken`: `{"ok":false}` (nothing is
   offered). `/space`: the first book folder's free bytes, no audio folder,
   reserve 0.
@@ -54,6 +62,14 @@ sends a token:
 2. Every `/admin/...` call is signed with the `"session"` that came with
    the proof (12b: `X-Link-Id`, `X-Link-Session`, `X-Link-Nonce`,
    `X-Link-Proof`). "session gone": /info again, and the call once more.
+   **A signed call that has a body names it in its address** (delivery
+   29): `body=<SHA-256 of the body's bytes, 64 lower-case hex digits>`,
+   as one more value of the query (`POST /admin/config?body=...`). The
+   proof signs the address, not the body; with the body named there it
+   cannot be changed on the way. 400 when a signed call's body is not the
+   one named, or is not named (an admin program before build 29). A call
+   with `X-Link-Token` (the command line, on the server's own computer)
+   names none.
 3. A pairing comes from a ticket with a nonce (above) or from the admin
    token, proved:
 
@@ -79,15 +95,15 @@ for a player's `/slice`, is not looked at for `/admin/...`.
 | `GET /admin/browse?path=P` | the server's folder P: `{"ok":true,"path","parent","books":<.epub files in it>,"dirs":[{"name","path"}]}`. P empty: where choosing starts (`/` and the home folder; on Windows the drives), `path` and `parent` empty. `parent` empty = back to the start. Hidden names (a leading dot) are left out. 404: no such folder |
 | `POST /admin/unpair?id=ID` | ends that pairing. Answer: the state; 404 no such pairing |
 | `POST /admin/pair/refuse` | the code offered is refused: the reader's confirm gets 403. Answer: the state |
-| `POST /admin/reader/pair?id=ID` | asks the reader ID (one of the state's `readers`) to pair: the server POSTs `/pair?client=<its name>&id=<its id>` to the reader, which shows its code. Answer: the state; 404 the reader is not heard now; 403 with the reader's own words; 502 it was not reached |
+| `POST /admin/reader/pair?id=ID` | asks the reader ID (one of the state's `readers`) to pair: the server POSTs `/pair?client=<its name>&id=<its id>` to the reader, which shows its code. Answer: the state; 404 the reader is not heard now; 403 with the reader's own words, or when ID is paired to manage the server (delivery 29 - an id is anybody's to announce); 502 it was not reached, or answered more than 64 kB. The server waits up to 5 s for the reader to be reached and 5 s for its answer: the caller should wait longer than its usual time (the admin program: 12 s) |
 | `POST /admin/reader/confirm?id=ID&code=NNNNNN` | sends the reader the code it shows (`/pair/confirm`), keeps the token the reader answers under the reader's id, role `reader`. Answer: the state; 403 with the reader's words (wrong code, refused, ask again), or when the reader was not asked first (`/admin/reader/pair`, at most 5 minutes before) or is heard at another address or port than it was asked at - the code goes only where it was asked for; 404; 502 also when the reader's token is shorter than 16 characters |
-| `POST /admin/site/activate?key=K` | the one-time key of the site's "Make a key": the server registers itself if it has not, and joins the account. Answer: the state; 403 with the site's words |
-| `POST /admin/token?new=1` (or `new=0`) | the admin token made again - `{"ok":true,"token":"..."}`, the only answer it is ever in - or taken away (`{"ok":true}`) |
+| `POST /admin/site/activate?key=K` (`&label=L`, `&newid=1`) | the one-time key of the site's "Make a key": the server registers itself if it has not (as L, when given), and joins the account. Answer: the state; 403 with the site's words; **409** when the site knows the server's id already and the server no longer has the key the site gave for it - only a new id helps, and with it EVERY pairing is dropped: nothing is changed, and the call is made again with `newid=1` when the owner says so (delivery 29 - it was done unasked). The server asks the link site, up to three calls of 15 s + 15 s each: the caller waits (the admin program: 60 s) |
+| `POST /admin/token?new=1` (or `new=0`) | the admin token made again - `{"ok":true,"token":"..."}`, the only answer it is ever in - or taken away (`{"ok":true}`). 400 when `new` is neither (delivery 29 - without it the token was taken away) |
 | `GET /admin/log?from=N` | `{"ok":true,"lines":[...],"next":M}`: the log from line N (the last 1000 are kept); ask from M next time |
 
 ### The state
 
-    {"ok":true,"app":"BookManager","name":"...","id":"...","version":"0.0.1",
+    {"ok":true,"app":"BookManager","name":"...","nick":"<'' = none>","id":"...","version":"0.0.1",
      "os":"...","address":"192.168.1.20","port":47821,"uptime":<s>,
      "settings":"<the settings file>","codePairing":true,
      "site":{"registered":true,"claimed":true,"tickets":true},
@@ -100,6 +116,10 @@ for a player's `/slice`, is not looked at for `/admin/...`.
                  "paired":true}],
      "hearing":<UDP 47820 is listened on>,
      "pairing":null | {"client":"<id>","name":"...","code":"NNNNNN","seconds":<left>}}
+
+`books` counts the `.epub` files of the folders and their sub folders; a
+name that begins with a dot is left out, a file's or a folder's (delivery
+29 - a Mac's `._Title.epub`, `.Trash-1000`), and is not served either.
 
 `readers` are the readers whose link panel is open now (app `EpubReader`,
 announced on UDP 47820, heard in the last 10 s): those that show a code.
@@ -116,7 +136,9 @@ gives its caller, and `/admin/token?new=1`'s.
 
 `bookmanagerd` run again on the server's computer sends its own token
 (the settings' `localToken`, taken from 127.0.0.1 only) to the server it
-finds there only after `GET /info?control=N` (N: a nonce) answered
+finds there - at the port the settings say it last listened on
+(`"listening"`, delivery 29), then at their first port and the nine above
+it - only after `GET /info?control=N` (N: a nonce) answered
 `"control"`: HMAC(local token, `"bookmanagerd control <server id> <N>
 <address:port the call came in on>"`). The server answers it to
 127.0.0.1 only. Anything else answering with the server's id gets

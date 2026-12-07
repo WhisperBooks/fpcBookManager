@@ -6,7 +6,10 @@
 
   The file holds secrets (the link site's key, the tokens): on Unix it
   is made readable by its owner only, from its first byte. Every method
-  may be called from any thread. *)
+  may be called from any thread.
+
+  A change that cannot be written is taken back and raises (delivery 29):
+  what the server goes on with is what its file has. *)
 unit uSettings;
 
 {$mode objfpc}{$H+}
@@ -20,6 +23,9 @@ const
   { The id of the pairing the command line's token gives (delivery 23):
     bookmanagerd run again with a setting, on the same computer. }
   LOCAL_CONTROL_ID = 'command-line';
+  { The id of the pairing the admin token itself gives (link 1: the token
+    sent as it is). }
+  ADMIN_TOKEN_ID = 'admin-token';
 
 type
   { A program paired with the server. }
@@ -42,6 +48,42 @@ type
     From: string;
   end;
 
+  { Programs paired. }
+  TPairings = array of TPairing;
+
+  { Everything of the settings that is kept in the file, as it was before
+    a change (delivery 29): put back when the change could not be written. }
+  TSettingsState = record
+    { The server's id. }
+    Id: string;
+    { Its name. }
+    Name: string;
+    { The name readers show it by. }
+    Nick: string;
+    { The first HTTP port tried. }
+    Port: Integer;
+    { The port the server last listened on. }
+    Listening: Integer;
+    { Whether a 6-digit code is offered. }
+    CodePairing: Boolean;
+    { The link site's key. }
+    SiteKey: string;
+    { What the owner calls the server there. }
+    SiteLabel: string;
+    { Whether an account has the server. }
+    Claimed: Boolean;
+    { The admin token. }
+    AdminToken: string;
+    { The command line's token. }
+    LocalToken: string;
+    { The book folders, a line each. }
+    Folders: string;
+    { The addresses announced to, a line each. }
+    Direct: string;
+    { The programs paired. }
+    Paired: TPairings;
+  end;
+
   { The settings. }
   TSettings = class
   private
@@ -57,6 +99,11 @@ type
     FNick: string;
     { The first HTTP port tried. }
     FPort: Integer;
+    { The port the server last listened on (0 = it never ran; delivery 29).
+      Kept, so that the command line finds a running server whose first
+      port was changed for its NEXT start: it is only where to look - what
+      answers there still has to prove it is this server. }
+    FListening: Integer;
     { Whether a 6-digit code is offered (shown in the admin program). }
     FCodePairing: Boolean;
     { The key the link site gave ('' = not made known). }
@@ -81,9 +128,15 @@ type
     { Addresses the announcements are also sent to. }
     FDirect: TStringList;
     { The programs paired. }
-    FPaired: array of TPairing;
+    FPaired: TPairings;
     { Writes the file; the lock is held. }
     procedure SaveLocked;
+    { What is kept, as it is now; the lock is held. }
+    function State: TSettingsState;
+    { Writes the file - and when that cannot be done puts back AWas, what
+      was kept before the change, and raises: the server never goes on with
+      settings its file does not have (delivery 29). The lock is held. }
+    procedure SaveOrUndo(const AWas: TSettingsState);
     { The index of the pairing with id AId, -1 = none; the lock is held. }
     function IndexOfId(const AId: string): Integer;
   public
@@ -104,6 +157,8 @@ type
     function Nick: string;
     { The first HTTP port tried. }
     function Port: Integer;
+    { The port the server last listened on (0 = it never ran). }
+    function Listening: Integer;
     { Whether a 6-digit code is offered. }
     function CodePairing: Boolean;
     { The link site's key ('' = not made known). }
@@ -128,6 +183,8 @@ type
     procedure SetNick(const ANick: string);
     { Another first port (kept; used at the next start). }
     procedure SetPort(APort: Integer);
+    { The port the server listens on now (kept). }
+    procedure SetListening(APort: Integer);
     { Whether a 6-digit code is offered (kept). }
     procedure SetCodePairing(AValue: Boolean);
     { The link site's key and the label it was registered with (kept). }
@@ -164,6 +221,11 @@ type
     procedure SetPairing(const AId, AName, ARole, AHow, AToken: string);
     { Whether the program AId is paired. }
     function IsPaired(const AId: string): Boolean;
+    { Whether a pairing that only reads may be kept under AId (delivery
+      29): not under an id that is paired to MANAGE the server - a reader's
+      pairing took its place and its right away - and not under the two ids
+      of the tokens that are no pairings (ADMIN_TOKEN_ID, LOCAL_CONTROL_ID). }
+    function ReaderMayTake(const AId: string): Boolean;
     { Ends the pairing of AId (kept): False when there was none. }
     function RemovePairing(const AId: string): Boolean;
     { The pairings without their tokens, as JSON. The caller frees it. }
@@ -297,6 +359,7 @@ begin
       FName := Trim(JStr(Root, 'name'));
       FNick := Trim(JStr(Root, 'nick'));
       FPort := JInt(Root, 'port', LINK_HTTP_PORT);
+      FListening := JInt(Root, 'listening', 0);
       FCodePairing := JBool(Root, 'codePairing', True);
       FSiteKey := JStr(Root, 'siteKey');
       FSiteUrl := Trim(JStr(Root, 'siteUrl'));
@@ -334,6 +397,8 @@ begin
     end;
   if (FPort < 1) or (FPort > 65535) then
     FPort := LINK_HTTP_PORT;
+  if (FListening < 1) or (FListening > 65535) then
+    FListening := 0;
   if (FId = '') or (FName = '') then
   begin
     if FId = '' then
@@ -382,6 +447,8 @@ begin
     if FNick <> '' then
       Root.Add('nick', FNick);
     Root.Add('port', FPort);
+    if FListening > 0 then
+      Root.Add('listening', FListening);
     Root.Add('codePairing', FCodePairing);
     Root.Add('siteKey', FSiteKey);
     Root.Add('siteUrl', FSiteUrl);
@@ -446,6 +513,47 @@ begin
   end;
 end;
 
+function TSettings.State: TSettingsState;
+begin
+  Result.Id := FId;
+  Result.Name := FName;
+  Result.Nick := FNick;
+  Result.Port := FPort;
+  Result.Listening := FListening;
+  Result.CodePairing := FCodePairing;
+  Result.SiteKey := FSiteKey;
+  Result.SiteLabel := FSiteLabel;
+  Result.Claimed := FClaimed;
+  Result.AdminToken := FAdminToken;
+  Result.LocalToken := FLocalToken;
+  Result.Folders := FFolders.Text;
+  Result.Direct := FDirect.Text;
+  Result.Paired := Copy(FPaired);
+end;
+
+procedure TSettings.SaveOrUndo(const AWas: TSettingsState);
+begin
+  try
+    SaveLocked;
+  except
+    FId := AWas.Id;
+    FName := AWas.Name;
+    FNick := AWas.Nick;
+    FPort := AWas.Port;
+    FListening := AWas.Listening;
+    FCodePairing := AWas.CodePairing;
+    FSiteKey := AWas.SiteKey;
+    FSiteLabel := AWas.SiteLabel;
+    FClaimed := AWas.Claimed;
+    FAdminToken := AWas.AdminToken;
+    FLocalToken := AWas.LocalToken;
+    FFolders.Text := AWas.Folders;
+    FDirect.Text := AWas.Direct;
+    FPaired := Copy(AWas.Paired);
+    raise;
+  end;
+end;
+
 function TSettings.IndexOfId(const AId: string): Integer;
 var
   I: Integer;
@@ -486,6 +594,16 @@ begin
   FLock.Enter;
   try
     Result := FPort;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TSettings.Listening: Integer;
+begin
+  FLock.Enter;
+  try
+    Result := FListening;
   finally
     FLock.Leave;
   end;
@@ -582,87 +700,126 @@ begin
 end;
 
 procedure TSettings.SetNick(const ANick: string);
+var
+  Was: TSettingsState;
 begin
   FLock.Enter;
   try
+    Was := State;
     FNick := Trim(ANick);
-    SaveLocked;
+    SaveOrUndo(Was);
   finally
     FLock.Leave;
   end;
 end;
 
 procedure TSettings.SetName(const AName: string);
+var
+  Was: TSettingsState;
 begin
   if Trim(AName) = '' then
     Exit;
   FLock.Enter;
   try
+    Was := State;
     FName := Trim(AName);
-    SaveLocked;
+    SaveOrUndo(Was);
   finally
     FLock.Leave;
   end;
 end;
 
 procedure TSettings.SetPort(APort: Integer);
+var
+  Was: TSettingsState;
 begin
   if (APort < 1) or (APort > 65535) then
     Exit;
   FLock.Enter;
   try
+    Was := State;
     FPort := APort;
-    SaveLocked;
+    SaveOrUndo(Was);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TSettings.SetListening(APort: Integer);
+var
+  Was: TSettingsState;
+begin
+  if (APort < 1) or (APort > 65535) then
+    Exit;
+  FLock.Enter;
+  try
+    if FListening = APort then
+      Exit;
+    Was := State;
+    FListening := APort;
+    SaveOrUndo(Was);
   finally
     FLock.Leave;
   end;
 end;
 
 procedure TSettings.SetCodePairing(AValue: Boolean);
+var
+  Was: TSettingsState;
 begin
   FLock.Enter;
   try
+    Was := State;
     FCodePairing := AValue;
-    SaveLocked;
+    SaveOrUndo(Was);
   finally
     FLock.Leave;
   end;
 end;
 
 procedure TSettings.SetSite(const AKey, ALabel: string);
+var
+  Was: TSettingsState;
 begin
   FLock.Enter;
   try
+    Was := State;
     FSiteKey := AKey;
     FSiteLabel := ALabel;
-    SaveLocked;
+    SaveOrUndo(Was);
   finally
     FLock.Leave;
   end;
 end;
 
 procedure TSettings.NewId;
+var
+  Was: TSettingsState;
 begin
   FLock.Enter;
   try
+    Was := State;
     FId := NewLinkId;
     FSiteKey := '';
     FClaimed := False;
     SetLength(FPaired, 0);
-    SaveLocked;
+    SaveOrUndo(Was);
   finally
     FLock.Leave;
   end;
 end;
 
 procedure TSettings.SetClaimed(AValue: Boolean);
+var
+  Was: TSettingsState;
 begin
   FLock.Enter;
   try
+    Was := State;
     if FClaimed <> AValue then
     begin
       FClaimed := AValue;
-      SaveLocked;
+      SaveOrUndo(Was);
     end;
   finally
     FLock.Leave;
@@ -680,24 +837,30 @@ begin
 end;
 
 procedure TSettings.EnsureLocalToken;
+var
+  Was: TSettingsState;
 begin
   FLock.Enter;
   try
+    Was := State;
     if FLocalToken <> '' then
       Exit;
     FLocalToken := NewToken;
-    SaveLocked;
+    SaveOrUndo(Was);
   finally
     FLock.Leave;
   end;
 end;
 
 procedure TSettings.SetAdminToken(const AToken: string);
+var
+  Was: TSettingsState;
 begin
   FLock.Enter;
   try
+    Was := State;
     FAdminToken := Trim(AToken);
-    SaveLocked;
+    SaveOrUndo(Was);
   finally
     FLock.Leave;
   end;
@@ -719,22 +882,28 @@ begin
 end;
 
 procedure TSettings.SetFolders(const AFolders: array of string);
+var
+  Was: TSettingsState;
 begin
   FLock.Enter;
   try
+    Was := State;
     FillList(FFolders, AFolders);
-    SaveLocked;
+    SaveOrUndo(Was);
   finally
     FLock.Leave;
   end;
 end;
 
 procedure TSettings.SetDirect(const AHosts: array of string);
+var
+  Was: TSettingsState;
 begin
   FLock.Enter;
   try
+    Was := State;
     FillList(FDirect, AHosts);
-    SaveLocked;
+    SaveOrUndo(Was);
   finally
     FLock.Leave;
   end;
@@ -773,7 +942,7 @@ begin
     end;
     if SameSecret(FAdminToken, AToken) then
     begin
-      APairing.Id := 'admin-token';
+      APairing.Id := ADMIN_TOKEN_ID;
       APairing.Name := 'the admin token';
       APairing.Role := ROLE_ADMIN;
       APairing.Token := FAdminToken;
@@ -815,10 +984,12 @@ end;
 
 procedure TSettings.SetPairing(const AId, AName, ARole, AHow, AToken: string);
 var
+  Was: TSettingsState;
   I: Integer;
 begin
   FLock.Enter;
   try
+    Was := State;
     I := IndexOfId(AId);
     if I < 0 then
     begin
@@ -833,7 +1004,7 @@ begin
     FPaired[I].How := AHow;
     FPaired[I].Seen := 0;
     FPaired[I].From := '';
-    SaveLocked;
+    SaveOrUndo(Was);
   finally
     FLock.Leave;
   end;
@@ -849,12 +1020,29 @@ begin
   end;
 end;
 
+function TSettings.ReaderMayTake(const AId: string): Boolean;
+var
+  I: Integer;
+begin
+  if (AId = '') or (AId = ADMIN_TOKEN_ID) or (AId = LOCAL_CONTROL_ID) then
+    Exit(False);
+  FLock.Enter;
+  try
+    I := IndexOfId(AId);
+    Result := (I < 0) or (FPaired[I].Role <> ROLE_ADMIN);
+  finally
+    FLock.Leave;
+  end;
+end;
+
 function TSettings.RemovePairing(const AId: string): Boolean;
 var
+  Was: TSettingsState;
   I, K: Integer;
 begin
   FLock.Enter;
   try
+    Was := State;
     I := IndexOfId(AId);
     Result := I >= 0;
     if not Result then
@@ -862,7 +1050,7 @@ begin
     for K := I to High(FPaired) - 1 do
       FPaired[K] := FPaired[K + 1];
     SetLength(FPaired, Length(FPaired) - 1);
-    SaveLocked;
+    SaveOrUndo(Was);
   finally
     FLock.Leave;
   end;

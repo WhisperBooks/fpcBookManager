@@ -23,6 +23,16 @@
     address, which is kept and shown in too many places (delivery 24).
   - /admin/adopt: anybody - it takes a proof of the admin token, never
     the token, and pairs the caller as admin (delivery 28).
+  - A signed /admin/ call that has a body carries body=<SHA-256 of it> in
+    its address (delivery 29): the proof signs the address, not the body,
+    so without it whoever sat between the two could send other settings
+    under a good proof.
+
+  A BODY: JSON, 1 MB at most. A form with files in it (multipart) is
+  refused before it is read (delivery 29): fphttpserver takes a body
+  apart before this unit sees the request and writes each file of such a
+  form to the temp folder - where Free Pascal 3.2.2 leaves it for ever.
+  Anybody on the network could fill the disk so, a megabyte a call.
 
   PAIRING WITHOUT A SCREEN
   - a reader that shows a code (most of them): uReaders - the server asks
@@ -77,6 +87,9 @@ type
     Here: string;
     { Why a link 2 call was refused ('' = it was not, or none). }
     LinkError: string;
+    { The call was signed with a link 2 session (its proof was good): no
+      token came with it. }
+    Signed: Boolean;
   end;
 
   { A link 2 session this server gave with an /info proof (delivery 26). }
@@ -374,6 +387,11 @@ procedure TBookConnection.ReadRequestContent(ARequest: TFPHTTPConnectionRequest)
 begin
   if ARequest.ContentLength > BODY_MOST then
     raise EHTTPServer.CreateFmt('a body of %d bytes - %d at most', [ARequest.ContentLength, BODY_MOST]);
+  // a form with files (delivery 29): refused before a byte of it is read -
+  // httpdefs would write each of its files to the temp folder (its
+  // InitPostVars, before any handler), and nothing ever deletes them
+  if Pos('MULTIPART/', UpperCase(ARequest.ContentType)) > 0 then
+    raise EHTTPServer.Create('a multipart body - this server takes JSON only');
   inherited ReadRequestContent(ARequest);
 end;
 
@@ -486,7 +504,26 @@ begin
   end;
 end;
 
-{ TBookServer }
+{ Deletes the files fphttpserver wrote for a form with files in it, should
+  one have come in after all (delivery 29 - TBookConnection refuses such a
+  body; this is for a Free Pascal that takes another way to InitPostVars).
+  Their names are the request's own: nothing a caller named is deleted. }
+procedure DropUploads(ARequest: TFPHTTPConnectionRequest);
+var
+  I: Integer;
+  Temp: string;
+begin
+  try
+    for I := ARequest.Files.Count - 1 downto 0 do
+    begin
+      Temp := ARequest.Files[I].LocalFileName;
+      if Temp <> '' then
+        DeleteFile(Temp);
+    end;
+  except
+    // nothing to be done about it here
+  end;
+end;
 
 { TLinkSession }
 
@@ -859,6 +896,10 @@ begin
   // with "Invalid data found when processing input" - the desktop
   // reader could not play a book from here (delivery 20).
   AResponse.SetCustomHeader('Connection', 'close');
+  DropUploads(ARequest);
+  // (said before anything can go wrong: the handler below reads them)
+  Call.Paired := False;
+  Call.Signed := False;
   try
     Url := ARequest.URL;
     P := Pos('?', Url);
@@ -885,8 +926,12 @@ begin
     // pairing's token it stands for (the token itself never sent). /admin/
     // too since delivery 28: the admin program signs its calls
     Call.LinkError := '';
+    Call.Signed := False;
     if Call.Token = '' then
+    begin
       Call.Token := CallToken(ARequest, Call, Call.LinkError);
+      Call.Signed := Call.Token <> '';
+    end;
     // /info's proof is bound to the address the call came in on
     Call.Here := '';
     if Call.Doc = '/info' then
@@ -956,17 +1001,31 @@ begin
       SendError(AResponse, 507, 'this ' + APP_SERVER + ' takes no files')
     else if Copy(Call.Doc, 1, 7) = '/admin/' then
     begin
-      if Call.Who.Role = ROLE_ADMIN then
-        DoAdmin(Call, AResponse)
+      if Call.Who.Role <> ROLE_ADMIN then
+        SendError(AResponse, 403, 'this pairing reads books; it may not manage the server')
+      // a signed call's body is named in its address, which the proof
+      // signs (delivery 29): another body under the same proof is refused
+      else if Call.Signed and (Call.Body <> '') and
+        not SameSecret(LowerCase(QueryValue(Call.Query, 'body')), LinkBodyDigest(Call.Body)) then
+      begin
+        Log('http: %s %s from %s: the body is not the one its address names - refused (an admin program ' +
+          'before build 29 names none: update it)', [Call.Method, Call.Doc, Call.From]);
+        SendError(AResponse, 400, 'the body is not the one the call''s address names (body=<its SHA-256>): ' +
+          'update the admin program (build 29 or later)');
+      end
       else
-        SendError(AResponse, 403, 'this pairing reads books; it may not manage the server');
+        DoAdmin(Call, AResponse);
     end
     else
       SendError(AResponse, 404, 'no such call');
   except
     on E: Exception do
     begin
-      Log('http: %s %s from %s: %s', [Call.Method, Call.Doc, Call.From, E.Message]);
+      // (a call without a pairing is anybody's: its lines are counted)
+      if Call.Paired then
+        Log('http: %s %s from %s: %s', [Call.Method, Call.Doc, Call.From, E.Message])
+      else
+        LogStranger('http: %s %s from %s: %s', [Call.Method, Call.Doc, Call.From, E.Message]);
       try
         // an answer half made is dropped - by the setter alone: it frees the
         // stream it had (FreeContentStream), so a Free before it freed the
@@ -1037,7 +1096,7 @@ end;
 procedure TBookServer.DoPair(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
 var
   Client, Name: string;
-  Blocked: Boolean;
+  Blocked, Made: Boolean;
   Wait: Integer;
   O: TJSONObject;
 begin
@@ -1047,6 +1106,7 @@ begin
       ' has no screen and pairs through link.epubunum.com only');
     Exit;
   end;
+  Made := False;
   Client := CleanId(Tidy(QueryValue(ACall.Query, 'client')));
   if Client = '' then
     Client := ACall.From;
@@ -1078,6 +1138,7 @@ begin
       FPairUntil := IncMinute(Now, LINK_PAIR_MINUTES);
       FPairWrong := 0;
       FPairRefused := False;
+      Made := True;
     end;
   finally
     FLock.Leave;
@@ -1087,8 +1148,10 @@ begin
     SendError(AResponse, 429, Format('too many wrong codes: ask again in %d s', [Wait]));
     Exit;
   end;
-  // (never the code itself in the log)
-  Log('pairing: %s at %s asks for a code - it is shown in the admin program', [Name, ACall.From]);
+  // (never the code itself in the log; a line a code, not a line a call -
+  // delivery 29: the call is anybody's)
+  if Made then
+    LogStranger('pairing: %s at %s asks for a code - it is shown in the admin program', [Name, ACall.From]);
   O := TJSONObject.Create;
   O.Add('ok', True);
   O.Add('message', 'Type the code the admin program of ' + FSettings.Name + ' shows');
@@ -1139,18 +1202,26 @@ begin
     end
     else
     begin
-      FPairCode := '';
-      FPairBurnt := 0;
       if Client = '' then
         Client := FPairClient;
-      Name := FPairName;
+      // the code is right - but never under an id that is paired to MANAGE
+      // the server (delivery 29: the id is the caller's to say, and the
+      // reader's pairing took the admin's place). The code stays good
+      if not FSettings.ReaderMayTake(Client) then
+        Why := 'that id is paired to manage this server: a reader is not paired under it'
+      else
+      begin
+        FPairCode := '';
+        FPairBurnt := 0;
+        Name := FPairName;
+      end;
     end;
   finally
     FLock.Leave;
   end;
   if Why <> '' then
   begin
-    Log('pairing: refused (%s) for %s', [Why, ACall.From]);
+    LogStranger('pairing: refused (%s) for %s', [Why, ACall.From]);
     // once a wait, not once a call: the owner's way out of it
     if Wait > 0 then
       Log('pairing: no code is offered for %d s - pairing by the code turned off and on again (the admin ' +
@@ -1293,7 +1364,7 @@ begin
   begin
     if Why = '' then
       Why := 'the ticket is not good';
-    Log('pairing: a ticket from %s was refused: %s', [ACall.From, Why]);
+    LogStranger('pairing: a ticket from %s was refused: %s', [ACall.From, Why]);
     SendError(AResponse, 403, Why);
     Exit;
   end;
@@ -1374,7 +1445,7 @@ begin
   Proof := LowerCase(QueryValue(ACall.Query, 'proof'));
   // (never under the ids the command line's and the admin token's own
   // pairings are found by)
-  if (Client = '') or (Client = LOCAL_CONTROL_ID) or (Client = 'admin-token') or not LinkIsNonce(Nonce) or
+  if (Client = '') or (Client = LOCAL_CONTROL_ID) or (Client = ADMIN_TOKEN_ID) or not LinkIsNonce(Nonce) or
     (Length(Proof) <> 64) then
   begin
     SendError(AResponse, 403, 'that is no proof of the admin token');
@@ -1383,7 +1454,7 @@ begin
   Admin := FSettings.AdminToken;
   if (Admin = '') or not SameSecret(Proof, LinkAdminProof(Admin, FSettings.Id, Client, Nonce)) then
   begin
-    Log('pairing: a proof of the admin token from %s was not good', [ACall.From]);
+    LogStranger('pairing: a proof of the admin token from %s was not good', [ACall.From]);
     SendError(AResponse, 403, 'that is not this server''s admin token');
     Exit;
   end;
@@ -1427,19 +1498,20 @@ end;
 
 procedure TBookServer.DoBook(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
 var
-  Path: string;
+  Path, Full: string;
   Offset, Wanted, Size, Count: Int64;
   F: TFileStream;
 begin
   Path := QueryValue(ACall.Query, 'path');
   Offset := StrToInt64Def(QueryValue(ACall.Query, 'offset'), 0);
   Wanted := StrToInt64Def(QueryValue(ACall.Query, 'length'), -1);
-  if not FLibrary.MayGet(Path) then
+  if not FLibrary.MayGet(Path, Full) then
   begin
     SendError(AResponse, 404, 'no such book');
     Exit;
   end;
-  F := TFileStream.Create(Path, fmOpenRead or fmShareDenyWrite);
+  // the path that was checked, not the one that was sent (delivery 29)
+  F := TFileStream.Create(Full, fmOpenRead or fmShareDenyWrite);
   Size := F.Size;
   if (Offset < 0) or (Offset > Size) then
     Offset := 0;
@@ -1461,19 +1533,20 @@ end;
 
 procedure TBookServer.DoSlice(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
 var
-  Path, Kind: string;
+  Path, Full, Kind: string;
   Offset, Wanted, Size, First, Last: Int64;
   F: TFileStream;
 begin
   Path := QueryValue(ACall.Query, 'path');
   Offset := StrToInt64Def(QueryValue(ACall.Query, 'offset'), -1);
   Wanted := StrToInt64Def(QueryValue(ACall.Query, 'length'), -1);
-  if not FLibrary.MayGet(Path) then
+  if not FLibrary.MayGet(Path, Full) then
   begin
     SendError(AResponse, 404, 'no such book');
     Exit;
   end;
-  F := TFileStream.Create(Path, fmOpenRead or fmShareDenyWrite);
+  // the path that was checked, not the one that was sent (delivery 29)
+  F := TFileStream.Create(Full, fmOpenRead or fmShareDenyWrite);
   Size := F.Size;
   // (two numbers of a caller are never added before they are checked)
   if (Offset < 0) or (Wanted <= 0) or (Offset > Size) or (Wanted > Size - Offset) then
@@ -1580,6 +1653,7 @@ var
   V: TJSONData;
   List: TStringDynArray;
   I: Integer;
+  Number: Int64;
   S: string;
 
   { The strings of the array AName of the body into List: False when the
@@ -1629,10 +1703,13 @@ begin
     end;
     // the first port tried: from the next start (delivery 23 - the command
     // line's --port with the server running)
-    V := Body.Find('port', jtNumber);
-    if (V <> nil) and (V.AsInteger >= 1) and (V.AsInteger <= 65535) and (V.AsInteger <> FSettings.Port) then
+    // (JInt: a number that is no port - 1e30 - is none, not an error;
+    // delivery 29)
+    // - checked as the number it is, before it is made any smaller
+    Number := JInt(Body, 'port', 0);
+    if (Number >= 1) and (Number <= 65535) and (Number <> FSettings.Port) then
     begin
-      FSettings.SetPort(V.AsInteger);
+      FSettings.SetPort(Integer(Number));
       Log('admin: %s set the first port to %d - used from the next start', [ACall.Who.Name, FSettings.Port]);
     end;
     V := Body.Find('codePairing', jtBoolean);
@@ -1842,18 +1919,30 @@ begin
     // the admin token made again, or taken away (delivery 23 - the command
     // line's --admin-token / --no-admin-token with the server running);
     // the new one is in this answer only
+    S := QueryValue(ACall.Query, 'new');
+    // said in full (delivery 29): a call without new= took the token away
+    if (S <> '1') and (S <> '0') then
+    begin
+      SendError(AResponse, 400, 'say new=1 (a new admin token) or new=0 (none)');
+      Exit;
+    end;
     O := TJSONObject.Create;
-    O.Add('ok', True);
-    if QueryValue(ACall.Query, 'new') = '1' then
-    begin
-      FSettings.SetAdminToken(NewToken);
-      O.Add('token', FSettings.AdminToken);
-      Log('admin: %s made a new admin token', [ACall.Who.Name]);
-    end
-    else
-    begin
-      FSettings.SetAdminToken('');
-      Log('admin: %s took the admin token away', [ACall.Who.Name]);
+    try
+      O.Add('ok', True);
+      if S = '1' then
+      begin
+        FSettings.SetAdminToken(NewToken);
+        O.Add('token', FSettings.AdminToken);
+        Log('admin: %s made a new admin token', [ACall.Who.Name]);
+      end
+      else
+      begin
+        FSettings.SetAdminToken('');
+        Log('admin: %s took the admin token away', [ACall.Who.Name]);
+      end;
+    except
+      O.Free;
+      raise;
     end;
     SendJson(AResponse, O);
   end
@@ -1866,8 +1955,17 @@ begin
     if S = '' then
       S := FSettings.SiteLabel;
     try
-      S := Activate(FSettings, QueryValue(ACall.Query, 'key'), S);
+      // newid=1: a new id may be made when the site knows this one and its
+      // key is lost - asked for in so many words, never done unasked
+      // (delivery 29)
+      S := Activate(FSettings, QueryValue(ACall.Query, 'key'), S, QueryValue(ACall.Query, 'newid') = '1');
     except
+      on E: EActivateNeedsNewId do
+      begin
+        // 409: the caller may ask again with newid=1
+        SendError(AResponse, 409, E.Message);
+        Exit;
+      end;
       on E: ELinkSite do
       begin
         SendError(AResponse, 403, E.Message);

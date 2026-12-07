@@ -197,7 +197,9 @@ type
       hold as a pairing is taken to be its admin token: proved (never
       sent), and the pairing it gives kept in its place. }
     procedure TryAdmin;
-    { The token the server gave, kept for it (and in FClient). }
+    { The pairing's token made with the server, kept for it (and in
+      FClient) - and marked as a pairing's own, which is never offered as
+      an admin token (delivery 29). '' takes both away. }
     procedure KeepToken(const AToken: string);
     { Which buttons can be pressed now. }
     procedure UpdateEnabled;
@@ -477,9 +479,17 @@ begin
   if FClient <> nil then
     FClient.Token := AToken;
   if AToken = '' then
-    FIni.DeleteKey('Tokens', FServerId)
+  begin
+    FIni.DeleteKey('Tokens', FServerId);
+    FIni.DeleteKey('Link2', FServerId);
+  end
   else
+  begin
     FIni.WriteString('Tokens', FServerId, AToken);
+    // a pairing of link 2: not a token of a build before 28, which may be
+    // the server's admin token itself (TryAdmin)
+    FIni.WriteString('Link2', FServerId, '1');
+  end;
 end;
 
 procedure TAdminForm.TryAdmin;
@@ -509,10 +519,12 @@ begin
   try
     // the server proves it holds our pairing before anything goes to it
     Proved := FClient.Prove;
-    if Proved = prNotPaired then
+    if (Proved = prNotPaired) and (FIni.ReadString('Link2', FServerId, '') = '') then
     begin
       // a token a build before 28 kept may be the server's admin token
-      // itself: proved, never sent - its pairing takes its place
+      // itself: proved, never sent - its pairing takes its place. Tried
+      // once (delivery 29: it was tried at every start, with a pairing's
+      // token too)
       Kept := FClient.Token;
       try
         FClient.Adopt(Kept);
@@ -523,7 +535,10 @@ begin
           if E.Status = 0 then
             raise
           else
+          begin
+            FIni.WriteString('Link2', FServerId, '1');
             Proved := prNotPaired;
+          end;
       end;
     end;
     case Proved of
@@ -531,8 +546,13 @@ begin
         ; // on below
       prNotPaired:
         begin
-          KeepToken('');
-          LabelAuth.Caption := 'The server holds no pairing with this program (any more): pair with it.';
+          // THE TOKEN STAYS KEPT (delivery 29): "not paired" is the word of
+          // whatever answers at the address with the server's id, before
+          // it has proved anything - a stranger that said so made this
+          // program throw its pairing with the real server away. A new
+          // pairing takes its place; it is never sent
+          FClient.Token := '';
+          LabelAuth.Caption := 'The server says it holds no pairing with this program (any more): pair with it.';
           Say('Connected to ' + FServerName + '. This program may not manage it yet.');
           UpdateEnabled;
           Exit;
@@ -1178,30 +1198,61 @@ end;
 procedure TAdminForm.ButtonActivateClick(Sender: TObject);
 var
   Status: TJSONObject;
+  Typed, CallPath, Question: string;
+  Turn: Integer;
 begin
   if (FClient = nil) or not FAdmin or (Trim(EditActivate.Text) = '') then
     Exit;
-  Screen.Cursor := crHourGlass;
-  try
+  // read before a dialog can let the poll run (delivery 8)
+  Typed := Trim(EditActivate.Text);
+  CallPath := '/admin/site/activate?key=' + UrlEncode(Typed);
+  // twice at most: the second time with the owner's yes to a new id
+  for Turn := 1 to 2 do
+  begin
+    Question := '';
+    Screen.Cursor := crHourGlass;
     try
-      // the server asks the link site itself: allow it the site's time
-      Status := FClient.Call('POST', '/admin/site/activate?key=' + UrlEncode(Trim(EditActivate.Text)));
       try
-        ShowStatus(Status);
-        EditActivate.Text := '';
-        Say('The server joined the account.');
-      finally
-        Status.Free;
+        // the server asks the link site itself: it is given the site's time
+        // (delivery 29 - it had 4 s, and the window said "not reached" of
+        // a server that then joined the account)
+        Status := FClient.Call('POST', CallPath, '', ADMIN_TIMEOUT_SITE);
+        try
+          ShowStatus(Status);
+          EditActivate.Text := '';
+          Say('The server joined the account.');
+        finally
+          Status.Free;
+        end;
+      except
+        on E: EAdmin do
+        begin
+          Screen.Cursor := crDefault;
+          // 409: the site knows the server's id and the server has lost its
+          // key - only a new id helps, and that is asked, never done
+          // unasked (delivery 29)
+          if (E.Status = 409) and (Turn = 1) then
+            Question := E.Message
+          else
+            Failed(E);
+        end;
       end;
-    except
-      on E: EAdmin do
-      begin
-        Screen.Cursor := crDefault;
-        Failed(E);
-      end;
+    finally
+      Screen.Cursor := crDefault;
     end;
-  finally
-    Screen.Cursor := crDefault;
+    if Question = '' then
+      Exit;
+    if MessageDlg('The link site knows this server''s id already, and the server no longer has the key the site ' +
+      'gave it (its settings were reset, or an earlier try''s answer was lost).' + #13#10#13#10 +
+      'Give the server a NEW ID and join the account with it? Every reader paired with this server - and this ' +
+      'program - must then pair again.', mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
+    begin
+      Say('The server was not changed.');
+      Exit;
+    end;
+    if (FClient = nil) or not FAdmin then
+      Exit;
+    CallPath := CallPath + '&newid=1';
   end;
 end;
 
@@ -1333,7 +1384,8 @@ begin
   Id := FReaderIds[ListReaders.ItemIndex];
   Who := ListReaders.Items[ListReaders.ItemIndex];
   try
-    Status := FClient.Call('POST', '/admin/reader/pair?id=' + UrlEncode(Id));
+    // (the server asks the reader: it is given the reader's time - delivery 29)
+    Status := FClient.Call('POST', '/admin/reader/pair?id=' + UrlEncode(Id), '', ADMIN_TIMEOUT_READER);
     try
       ShowStatus(Status);
     finally
@@ -1380,7 +1432,7 @@ begin
   end;
   try
     Status := FClient.Call('POST', '/admin/reader/confirm?id=' + UrlEncode(FAskedReader) + '&code=' +
-      UrlEncode(Code));
+      UrlEncode(Code), '', ADMIN_TIMEOUT_READER);
     try
       ShowStatus(Status);
     finally
