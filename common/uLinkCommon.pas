@@ -193,6 +193,38 @@ function LinkTicketToken(const ASecret, AServerId, AClientId: string): string;
   @returns(the proof) }
 function LinkPairedProof(const AToken, ANonce: string): string;
 
+{ The proof the admin program gives that it holds the server's admin
+  token, the token itself never sent (POST /admin/adopt, delivery 28):
+  HMAC(admin token, "bookmanagerd admin <server id> <client id> <nonce>"),
+  all lower case.
+  @param(AAdminToken  the admin token, as bookmanagerd --admin-token showed it)
+  @param(AServerId  the server's id)
+  @param(AClientId  the admin program's id)
+  @param(ANonce  the admin program's nonce)
+  @returns(the proof) }
+function LinkAdminProof(const AAdminToken, AServerId, AClientId, ANonce: string): string;
+
+{ The pairing's token both ends make from the admin token (delivery 28):
+  the first 32 hex digits of HMAC(admin token, "bookmanagerd admin token
+  <server id> <client id>") - never sent.
+  @param(AAdminToken  the admin token)
+  @param(AServerId  the server's id)
+  @param(AClientId  the admin program's id)
+  @returns(the token) }
+function LinkAdminToken(const AAdminToken, AServerId, AClientId: string): string;
+
+{ The answer that proves the server on 127.0.0.1 is the command line's
+  own before it is sent the command line's token (delivery 28):
+  HMAC(local token, "bookmanagerd control <server id> <nonce> <address:port
+  the call came in on>") - the port in it, so that a program on another
+  port cannot pass the question on to the real server and its answer back.
+  @param(ALocalToken  the settings' command line token)
+  @param(AServerId  the server's id)
+  @param(ANonce  the command line's nonce)
+  @param(AAddress  "127.0.0.1:47821" as the server's socket has it)
+  @returns(the proof) }
+function LinkControlProof(const ALocalToken, AServerId, ANonce, AAddress: string): string;
+
 { Checks the link's HMACs against epubunum's notes/Link-protocol.md test
   vectors (12a, 12c), after uSha256's own.
   @param(AWhy  the first that failed)
@@ -261,14 +293,23 @@ end;
 
 function Tidy(const AText: string): string;
 var
-  I: Integer;
+  I, L: Integer;
 begin
   Result := Trim(AText);
   for I := 1 to Length(Result) do
     if Result[I] < ' ' then
       Result[I] := ' ';
   if Length(Result) > 80 then
-    SetLength(Result, 80);
+  begin
+    // never half a character (delivery 28): a UTF-8 continuation byte
+    // (10xxxxxx) just after the cut takes its lead byte with it - else a
+    // long name in Greek, Russian or Japanese made the announcements and
+    // /info invalid UTF-8, which Swift's JSON refuses whole
+    L := 80;
+    while (L > 0) and ((Byte(Result[L + 1]) and $C0) = $80) do
+      Dec(L);
+    SetLength(Result, L);
+  end;
 end;
 
 function NewPairCode: string;
@@ -604,6 +645,24 @@ end;
 function LinkPairedProof(const AToken, ANonce: string): string;
 begin
   Result := LinkHmac(LowerCase(AToken), 'link2 paired ' + LowerCase(ANonce));
+end;
+
+function LinkAdminProof(const AAdminToken, AServerId, AClientId, ANonce: string): string;
+begin
+  Result := LinkHmac(LowerCase(Trim(AAdminToken)), 'bookmanagerd admin ' + LowerCase(AServerId) + ' ' +
+    LowerCase(AClientId) + ' ' + LowerCase(ANonce));
+end;
+
+function LinkAdminToken(const AAdminToken, AServerId, AClientId: string): string;
+begin
+  Result := Copy(LinkHmac(LowerCase(Trim(AAdminToken)), 'bookmanagerd admin token ' + LowerCase(AServerId) + ' ' +
+    LowerCase(AClientId)), 1, 32);
+end;
+
+function LinkControlProof(const ALocalToken, AServerId, ANonce, AAddress: string): string;
+begin
+  Result := LinkHmac(LowerCase(Trim(ALocalToken)), 'bookmanagerd control ' + LowerCase(AServerId) + ' ' +
+    LowerCase(ANonce) + ' ' + AAddress);
 end;
 
 function LinkSelfTest(out AWhy: string): Boolean;

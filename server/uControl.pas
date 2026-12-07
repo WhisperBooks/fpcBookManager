@@ -20,9 +20,11 @@ type
   EControl = class(Exception);
 
 { The port of ASettings' server running on this computer; 0 = none
-  answers there.
+  answers there; -1 = something answers with the server's id but does not
+  prove it is the server (delivery 28: another user's program on the port,
+  or a bookmanagerd before 28) - nothing is sent to it.
   @param(ASettings  the settings the server was started with)
-  @returns(the port, 0 = not running) }
+  @returns(the port, 0 = not running, -1 = not proved) }
 function RunningPort(ASettings: TSettings): Integer;
 
 { A bookmanagerd answering here that is NOT ASettings' (another user's
@@ -104,15 +106,16 @@ function RunningPort(ASettings: TSettings): Integer;
 var
   P, Status: Integer;
   Info: TJSONObject;
-  Text: string;
+  Text, Nonce: string;
 begin
   Result := 0;
+  Nonce := NewToken;
   for P := ASettings.Port to ASettings.Port + 9 do
   begin
     if P > 65535 then
       Break;
     try
-      Text := Fetch(P, 'GET', '/info', '', '', LOOK_TIMEOUT, Status);
+      Text := Fetch(P, 'GET', '/info?control=' + Nonce, '', '', LOOK_TIMEOUT, Status);
     except
       // nothing there
       Continue;
@@ -123,9 +126,18 @@ begin
     if Info = nil then
       Continue;
     try
-      // this server: the same id (another BookManager may use the port)
+      // this server: the same id (another BookManager may use the port) -
+      // and, before the command line's token goes to it, the answer only
+      // this server can make (delivery 28): the id is in every
+      // announcement, and any program of any user of this computer may
+      // listen on a port of 127.0.0.1
       if (JStr(Info, 'app') = APP_SERVER) and (CleanId(JStr(Info, 'id')) = CleanId(ASettings.Id)) then
-        Exit(P);
+      begin
+        if (ASettings.LocalToken <> '') and SameSecret(LowerCase(JStr(Info, 'control')),
+          LinkControlProof(ASettings.LocalToken, ASettings.Id, Nonce, Format('127.0.0.1:%d', [P]))) then
+          Exit(P);
+        Exit(-1);
+      end;
     finally
       Info.Free;
     end;
@@ -170,6 +182,9 @@ var
   Status, Timeout: Integer;
 begin
   Result := nil;
+  // (RunningPort's -1: never a token to what did not prove it is the server)
+  if APort <= 0 then
+    raise EControl.Create('the server running here did not prove it is this server');
   Token := ASettings.LocalToken;
   if Token = '' then
     raise EControl.Create('the running server is older than this command line (it made no token for it): ' +

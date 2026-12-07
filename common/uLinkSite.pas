@@ -143,7 +143,12 @@ type
     { A ticket to pair with the installation AServerId of the same
       account, good for two minutes, once. Status 403: it is not one of
       the account's, or this one has no account. }
-    function Ticket(const AServerId: string): string;
+    function Ticket(const AServerId: string): string; overload;
+    { The same, with the ticket's secret ticket.php gives beside it (link
+      2, epubunum's Link-protocol 12c; '' = a site of before): the
+      pairing's token is made from it at both ends (delivery 28 - the admin
+      program). }
+    function Ticket(const AServerId: string; out ASecret: string): string; overload;
     { Whether a ticket a client handed over is good: the client it was
       given to. Status 403: it is not. }
     function Check(const ATicket: string): TLinkSiteInstall;
@@ -784,13 +789,22 @@ end;
 
 function TLinkSite.Ticket(const AServerId: string): string;
 var
+  Secret: string;
+begin
+  Result := Ticket(AServerId, Secret);
+end;
+
+function TLinkSite.Ticket(const AServerId: string; out ASecret: string): string;
+var
   Body, Answer: TJSONObject;
 begin
+  ASecret := '';
   Body := Signed;
   Body.Add('server', LinkSiteId(AServerId));
   Answer := Post('/api/ticket.php', Body);
   try
     Result := JStr(Answer, 'ticket');
+    ASecret := LowerCase(Trim(JStr(Answer, 'secret')));
   finally
     Answer.Free;
   end;

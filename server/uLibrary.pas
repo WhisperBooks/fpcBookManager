@@ -196,6 +196,82 @@ begin
   {$endif}
 end;
 
+{$warn symbol_platform off}
+const
+  { What FindFirst is asked for: everything, links too. Without faSymLink
+    FPC's FindFirst on Unix stat()s each entry - it follows a link and
+    never says it is one, so the walk below followed links to folders
+    whatever it meant (delivery 28). }
+  FIND_ALL = faAnyFile or faSymLink;
+{$warn symbol_platform on}
+
+{$ifdef windows}
+{ Whether a reparse point's tag (winnt.h) makes it a link: a junction or
+  mounted folder, a symbolic link, WSL's. Others are not - OneDrive's files
+  and folders above all, which are reparse points too. }
+function TagIsLink(ATag: DWORD): Boolean;
+begin
+  Result := (ATag = $A0000003) or (ATag = $A000000C) or (ATag = $A000001D);
+end;
+{$endif}
+
+{ Whether an entry FindFirst / FindNext found (asked with FIND_ALL) is a
+  link, to a folder or to a file. }
+function RecIsLink(const ARec: TSearchRec): Boolean;
+begin
+  {$warn symbol_platform off}
+  Result := (ARec.Attr and faSymLink) <> 0;
+  {$warn symbol_platform on}
+  {$ifdef windows}
+  if Result then
+    Result := TagIsLink(ARec.FindData.dwReserved0);
+  {$endif}
+end;
+
+{ Whether APath is a link (its own entry, not what it leads to) - or is
+  not there: True then too. }
+function PathIsLink(const APath: string): Boolean;
+{$ifdef windows}
+var
+  Rec: TSearchRec;
+{$else}
+var
+  Attr: Longint;
+{$endif}
+begin
+  Result := True;
+  {$ifdef windows}
+  // (no name on Windows has a * or a ?: FindFirst finds this one entry)
+  if FindFirst(APath, FIND_ALL, Rec) <> 0 then
+    Exit;
+  try
+    Result := RecIsLink(Rec);
+  finally
+    SysUtils.FindClose(Rec);
+  end;
+  {$else}
+  // FPC's FileGetAttr lstat()s on Unix: a link says faSymLink
+  Attr := FileGetAttr(APath);
+  {$warn symbol_platform off}
+  Result := (Attr = -1) or ((Attr and faSymLink) <> 0);
+  {$warn symbol_platform on}
+  {$endif}
+end;
+
+{ Whether no part of APath below the folder ATop (which ends with a
+  delimiter, and which APath is inside) is a link, and every part is
+  there. The folder itself may be one (a drive mounted elsewhere). }
+function NoLinkBelow(const ATop, APath: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := Length(ATop) + 1 to Length(APath) + 1 do
+    if ((I > Length(APath)) or (APath[I] = PathDelim)) and PathIsLink(Copy(APath, 1, I - 1)) then
+      Exit;
+  Result := True;
+end;
+
 type
   { One look through the folders behind Totals' back (freed when done). }
   TRefreshThread = class(TThread)
@@ -309,19 +385,20 @@ var
   begin
     Subs := TStringList.Create;
     try
-      if FindFirst(IncludeTrailingPathDelimiter(ADir) + '*', faAnyFile, Rec) = 0 then
+      if FindFirst(IncludeTrailingPathDelimiter(ADir) + '*', FIND_ALL, Rec) = 0 then
         try
           repeat
             if (Rec.Name = '.') or (Rec.Name = '..') then
               Continue;
             Path := IncludeTrailingPathDelimiter(ADir) + Rec.Name;
+            // a link is neither followed nor listed: a folder's may lead
+            // back here, and what is listed is what MayGet serves, which
+            // takes no link (delivery 28)
+            if RecIsLink(Rec) then
+              Continue;
             if (Rec.Attr and faDirectory) <> 0 then
             begin
-              // a link to a folder is not followed: it may lead back here
-              {$warn symbol_platform off}
-              if (Rec.Attr and faSymLink) = 0 then
-                Subs.Add(Path);
-              {$warn symbol_platform on}
+              Subs.Add(Path);
               Continue;
             end;
             if not SameText(ExtractFileExt(Rec.Name), '.epub') then
@@ -448,7 +525,7 @@ end;
 
 function TLibrary.MayGet(const APath: string): Boolean;
 var
-  Full: string;
+  Full, Top: string;
   List: TStringDynArray;
   I: Integer;
 begin
@@ -460,8 +537,16 @@ begin
     Exit;
   List := Folders;
   for I := 0 to High(List) do
-    if (List[I] <> '') and Inside(IncludeTrailingPathDelimiter(ExpandFileName(List[I])), Full) then
-      Exit(True);
+    if List[I] <> '' then
+    begin
+      Top := IncludeTrailingPathDelimiter(ExpandFileName(List[I]));
+      // inside a book folder by its name AND by what it is: by the name
+      // alone a link in a book folder (one named x.epub, or a folder linked
+      // to "/") served any file the server's user can read - its own
+      // settings, with every token, too (delivery 28)
+      if Inside(Top, Full) and NoLinkBelow(Top, Full) then
+        Exit(True);
+    end;
 end;
 
 procedure TLibrary.Totals(out ACount: Integer; out ABytes: Int64);

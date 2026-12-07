@@ -195,6 +195,11 @@ const
 function WinMoveFileEx(AFrom, ATo: PWideChar; AFlags: LongWord): LongBool; stdcall;
   external 'kernel32' name 'MoveFileExW';
 
+{ kernel32's FlushFileBuffers, under a name of its own (delivery 28): what
+  was written to the file AHandle is on the disk when it comes back -
+  MOVEFILE_WRITE_THROUGH waits for the rename, not for the file's bytes. }
+function WinFlushFile(AHandle: THandle): LongBool; stdcall; external 'kernel32' name 'FlushFileBuffers';
+
 const
   { MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH. }
   WIN_MOVE_OVER = 1 or 8;
@@ -411,9 +416,12 @@ begin
     F := TFileStream.Create(Temp, fmCreate, &600);
     try
       F.WriteBuffer(Whole[1], Length(Whole));
+      // on the disk before it takes the old file's place
       {$ifdef unix}
-      // on the card before it takes the old file's place
       SettingsSync(F.Handle);
+      {$endif}
+      {$ifdef windows}
+      WinFlushFile(F.Handle);
       {$endif}
     finally
       F.Free;

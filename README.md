@@ -49,6 +49,9 @@ Two more ways in, for what the site does not cover yet:
   shows it once; typed into the admin program it gives the right to manage
   the server. For a server that is not in an account yet (the admin
   program can then send the activation key for it), or with no internet.
+  The admin program never sends it (build 28): it proves it holds it, and
+  the server pairs the program as admin with a token both ends make from
+  it (`/admin/adopt`, notes/Admin-protocol.md).
 - **The 6-digit code, shown by the admin program.** A reader that asks the
   server to pair (the protocol's section 6a - the Vega reader, the Apple
   TV) gets a code as from any BookManager; the server never prints or logs
@@ -63,7 +66,13 @@ to the address the call came in on, and a session); such a reader then
 signs each call with the session and never sends its token; a pairing by
 ticket with a nonce is answered with a proof, the token made at both ends
 from a secret the link site gives them. The token of link 1 is still
-taken (the Apple TV and Vega readers, the admin program). The hashes are
+taken (the Apple TV and Vega readers - by a ticket too, for a reader's
+pairing only). Since build 28 the admin program speaks link 2 as well:
+it has the server prove its pairing before it sends anything, signs its
+calls, pairs by a ticket with a nonce and never sends a token - a device
+that announces the server's id gets nothing from it. Admin program and
+server go together: the admin program 28 sends nothing to a server
+before 28. The hashes are
 this program's own (common/uSha256.pas): checked at every start against
 their test vectors - if that fails the log says "LINK 2 IS OFF" and only
 link 1 is spoken. `server/linktest.lpr` runs the same check on its own:
@@ -206,8 +215,9 @@ are in `BookManagerAdmin.ini` in the user's configuration folder.
   compiler).
 - `fphttpserver` under a player's range requests (many short connections,
   hung up half way), and with a 500 MB book sent whole.
-- A request's body is read whole by `fphttpserver` before the server sees
-  it: nothing limits a body sent by someone on the network.
+- A request's body is limited to 1 MB and a request that sends nothing
+  for 30 s is dropped (build 28); fphttpserver still takes any number of
+  connections, a thread each, and header lines of any length.
 - A reader: pairing (either way round), the list of books, a book
   streamed. Nothing but the admin program has called it. The pairing of a
   reader that shows a code (`server/uReaders.pas`) was written from the

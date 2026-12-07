@@ -624,4 +624,97 @@ build number. Files: CLAUDE.md, common/uVersion.pas (27).
   takes minutes, streaming is fine) and one USB 2.0 OTG port for a
   drive. Not tried.
 
-Last number used: 27
+Delivery 28 (on top of 27): the findings of a code review (2026-12-07,
+the owner: "y" to fixing them all). NOT COMPILED - there was no Free
+Pascal where it was written; every FPC name below was read in FPC
+3.2.2's own source (release_3_2_2), not from memory, but nothing ran.
+Files: admin/uAdminClient.pas, admin/uAdminMain.pas, common/uLinkCommon.pas,
+common/uLinkSite.pas, server/uServer.pas, server/uLibrary.pas,
+server/uSettings.pas, server/uActivate.pas, server/uControl.pas,
+server/bookmanagerd.lpr, notes/Admin-protocol.md, README.md,
+common/uVersion.pas (28), CLAUDE.md.
+- THE ADMIN PROGRAM SPEAKS LINK 2 (the review's worst two, together: a
+  device that announced the server's id was sent the admin program's
+  token - and its ticket, which /pair/ticket WITHOUT a nonce turned into
+  an admin pairing for whoever passed it on). uAdminClient: Prove
+  (/info?client=&nonce=, the proof checked against the address CALLED -
+  a typed name is resolved first, ResolveIPv4, unit resolve), every call
+  signed with the session (a "session gone" proved again and repeated
+  once), PairTicket (the ticket with a nonce, TLinkSite.Ticket's new
+  secret, the proof checked, K made here), Adopt (the admin token
+  PROVED, never sent - POST /admin/adopt, new). It sends nothing at all
+  to a server that is not headless, link 2 and build 28 or later
+  (ADMIN_SERVER_BUILD), or whose proof is wrong: the Server tab says why.
+  A token kept by an earlier build: a ticket's is proved as it is (the
+  server holds it under the program's id); the admin token typed in
+  before is taken over by Adopt the first time (TryAdmin), and the
+  pairing it gives kept in its place.
+- uServer: /admin/ calls may be signed with a session (26 refused it);
+  /admin/adopt (anybody: the proof of the admin token; K from the admin
+  token at both ends, "how" "admin token"); a BookManagerAdmin ticket
+  WITHOUT a nonce is 403 - a reader's still gets its token (12d, the TV
+  readers). Sessions /info gave but no call used count apart
+  (SESSIONS_PENDING): anybody's /info no longer pushes out a reader's
+  session. A nonce is looked for and kept in ONE lock (SessionUse - two
+  copies of a call at once both passed). Tickets are counted before
+  check.php is asked, and taken back when good. The 500's clean-up freed
+  the content stream twice (fphttpserver's setter frees it too).
+  TBookHttp / TBookConnection: a body over 1 MB refused before it is
+  read (fphttpserver allocated Content-Length, up to 2 GB), 30 s
+  SO_RCVTIMEO (reading only - a paused player holds its answer).
+  /info?control=N, from 127.0.0.1 only: the command line's proof.
+- uControl: RunningPort sends the command line's token only to a server
+  that answered /info's "control" (bound to its port - a program on
+  another port cannot relay it): -1 otherwise, and the command line says
+  so (NOT_PROVED) - also when the server running is a build before 28.
+- uLibrary: a link below a book folder is neither listed nor served
+  (MayGet: NoLinkBelow, every part of the path; the folder itself may be
+  one). FPC's FindFirst on Unix stat()s unless faSymLink is ASKED FOR
+  (rtl/unix/sysutils.pp FindGetFileInfo), so the walk's "a link to a
+  folder is not followed" never worked on Linux: FIND_ALL asks for it.
+  Windows: a reparse point is a link only by its tag (junction, symlink,
+  WSL) - OneDrive's files and folders are reparse points too.
+- uLinkCommon: Tidy cuts at a character, not in one (80 bytes was half
+  a Japanese or Russian character - invalid UTF-8 in the announcements,
+  which Swift's JSON refuses whole). LinkAdminProof, LinkAdminToken,
+  LinkControlProof.
+- uSettings: FlushFileBuffers on Windows before the rename (as fsync on
+  Unix). uActivate: one activation at a time.
+- uAdminMain: BookManagerAdmin.ini and its folder its owner's only on
+  Unix (0600 / 0700; it holds the program's site key).
+- BEHAVIOUR THAT CHANGES - TELL THE OWNER:
+  - Both programs go out together: the admin program 28 sends nothing to
+    a server before 28 ("Update the server"); the admin program before
+    28 cannot pair by ticket with a server of 28 (its typed admin token
+    still works: link 1's X-Link-Token is still taken).
+  - Linux: books reached through a LINKED SUB FOLDER (Books/usb ->
+    /media/usb) are no longer listed or served - add the link's target,
+    or the link itself, as a book folder of its own.
+  - bookmanagerd --nick ... with a server before 28 running: refused
+    (NOT_PROVED) - restart the service first.
+- NOT KNOWN until built (ask for the compiler's messages first):
+  TFPHTTPConnection.ReadRequestContent / SetupSocket and
+  TFPCustomHttpServer.CreateConnection are protected virtual in 3.2.2's
+  source - the overrides are as declared there; fpSetSockOpt on
+  Socket.Handle (ssockets does the same); TSearchRec.FindData.dwReserved0
+  on Windows; units sockets and resolve in the LCL program (in_addr,
+  StrToNetAddr, THostResolver.NameLookup / AddressAsString).
+- TO SEE, in this order:
+  1. The Pi: `git pull`, `fpc -Fu../common bookmanagerd.lpr`, `sudo
+     systemctl restart bookmanagerd`, then as its user `bookmanagerd
+     --status` - "running yes" means the control proof worked.
+  2. The admin program (Windows, 28) on the Pi: "This program may manage
+     the server". Devices tab: its own pairing, "how" ticket or "admin
+     token". The Pi's log has no "came without a nonce".
+  3. A reader plays a book from the Pi (TBookConnection under /slice).
+  4. On the Pi: `ln -s ~/.config/bookmanagerd/bookmanagerd.json
+     ~/Books/x.epub` (any book folder) - not in the list, /book of it
+     404; then `rm ~/Books/x.epub`.
+- LEFT AS THEY WERE (protocol, epubunum's to decide): a link 1 reader's
+  ticket still answers its token without a nonce (until link 1 can be
+  turned off, 12d); LinkUnescape makes `a%26b` and `a&b` sign the same;
+  a /slice address has no nonce and keeps its session alive; /book with
+  an offset past the end answers from 0; header lines of any length and
+  any number of connections (fphttpserver's own ReadString).
+
+Last number used: 28

@@ -33,7 +33,14 @@ procedure AskClaimedInBackground(ASettings: TSettings);
 implementation
 
 uses
-  uLinkCommon, uLinkSite, uLog;
+  SyncObjs, uLinkCommon, uLinkSite, uLog;
+
+var
+  { One activation at a time (delivery 28): two at once on a server not
+    yet known to the site (the command line and the admin program) made
+    the second one's register a 409 - and that made a new id and dropped
+    every pairing. }
+  ActivateLock: TCriticalSection;
 
 type
   { Asks the site once. }
@@ -72,7 +79,8 @@ begin
   TClaimThread.Create(ASettings);
 end;
 
-function Activate(ASettings: TSettings; const AActivationKey, ALabel: string): string;
+{ Activate's work; ActivateLock is held. }
+function ActivateLocked(ASettings: TSettings; const AActivationKey, ALabel: string): string;
 var
   Site: TLinkSite;
   Key: string;
@@ -122,6 +130,16 @@ begin
     ASettings.SetClaimed(True);
   finally
     Site.Free;
+  end;
+end;
+
+function Activate(ASettings: TSettings; const AActivationKey, ALabel: string): string;
+begin
+  ActivateLock.Enter;
+  try
+    Result := ActivateLocked(ASettings, AActivationKey, ALabel);
+  finally
+    ActivateLock.Leave;
   end;
 end;
 
@@ -175,5 +193,10 @@ begin
     Site.Free;
   end;
 end;
+
+initialization
+  ActivateLock := TCriticalSection.Create;
+  // not freed at the end: a thread may still be activating as the process
+  // closes
 
 end.

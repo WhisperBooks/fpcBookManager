@@ -33,6 +33,13 @@ uses
 // went off to compile a used unit (zip 06)
 {$warn 5024 off}
 
+const
+  { What is said when something on this computer answers with this
+    server's id but does not prove it is it (delivery 28). }
+  NOT_PROVED = 'something on this computer answers on this server''s ports with its id but does not ' +
+    'prove it is this server - nothing was sent to it. A bookmanagerd before build 28: stop it and start ' +
+    'this one with --server (or sudo systemctl restart bookmanagerd). Else another program listens there.';
+
 var
   { Set by Ctrl+C or a signal: the server ends. }
   Quit: Boolean = False;
@@ -487,6 +494,8 @@ begin
     Port := RunningPort(Settings);
     if Port > 0 then
       Fail(Format('it is running here already (port %d) - bookmanagerd --status', [Port]));
+    if Port < 0 then
+      Fail(NOT_PROVED);
     // the command line's token: what tells this server a change while it
     // runs (delivery 23)
     Settings.EnsureLocalToken;
@@ -514,6 +523,8 @@ begin
   if HasChange or WantShow or WantStatus then
   begin
     Port := RunningPort(Settings);
+    if Port < 0 then
+      Fail(NOT_PROVED);
     // a server runs here, but with other settings - another user's (the
     // service's): this user's file would be changed for nothing
     if (Port = 0) and HasChange and (OtherPort(Settings) > 0) then

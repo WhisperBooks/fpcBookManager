@@ -15,10 +15,14 @@
     /info gave with its proof: X-Link-Id / -Session / -Nonce / -Proof, a
     /slice's id / session / proof in its address. The token is then never
     sent; the session stands for the pairing's token from the check on.
-  - /admin/...: a token whose pairing has the role "admin" - a ticket of
-    the link site handed over by an installation called BookManagerAdmin
-    of the same account, or the settings' admin token. In X-Link-Token
-    only: an address is kept and shown in too many places (delivery 24).
+  - /admin/...: a pairing with the role "admin" - a ticket of the link
+    site handed over by an installation called BookManagerAdmin of the
+    same account, or the settings' admin token. Signed with a session as
+    above (the admin program since delivery 28: it proves the server
+    first and never sends a token), or X-Link-Token - never token= in the
+    address, which is kept and shown in too many places (delivery 24).
+  - /admin/adopt: anybody - it takes a proof of the admin token, never
+    the token, and pairs the caller as admin (delivery 28).
 
   PAIRING WITHOUT A SCREEN
   - a reader that shows a code (most of them): uReaders - the server asks
@@ -86,6 +90,9 @@ type
     Tick: QWord;
     { The nonces used with it (sorted). }
     Nonces: TStringList;
+    { A call signed with it was good: its caller holds the pairing's token.
+      Until then it is anybody's /info, and counts apart (delivery 28). }
+    Proved: Boolean;
     { An empty one. }
     constructor Create;
     { Frees the nonces. }
@@ -147,9 +154,9 @@ type
     { The link's hashes passed their self-test at the start: link 2 is
       spoken (else link 1, and the log says why). }
     FLink2: Boolean;
-    { The tickets of AFrom refused in the minute counted - one more when
-      AAdd; the lock is held. }
-    function TicketWrongOf(const AFrom: string; AAdd: Boolean): Integer;
+    { The tickets of AFrom counted in this minute, ADelta (+1, -1 or 0)
+      added first; the lock is held. }
+    function TicketWrongOf(const AFrom: string; ADelta: Integer): Integer;
     { fphttpserver's event: a request. }
     procedure HandleRequest(Sender: TObject; var ARequest: TFPHTTPConnectionRequest;
       var AResponse: TFPHTTPConnectionResponse);
@@ -166,6 +173,9 @@ type
     procedure DoPairConfirm(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
     { POST /pair/ticket. }
     procedure DoPairTicket(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+    { POST /admin/adopt: the admin token proved, the caller paired as admin
+      (delivery 28). }
+    procedure DoAdopt(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
     { GET /space. }
     procedure DoSpace(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
     { GET /book. }
@@ -181,13 +191,19 @@ type
     { GET /admin/browse. }
     procedure DoBrowse(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
     { A new link 2 session for AClient: kept; those unused for
-      LINK_SESSION_LASTS and the caller's oldest beyond
-      LINK_SESSIONS_PER_CLIENT forgotten. }
+      LINK_SESSION_LASTS forgotten, and the caller's oldest not yet proved
+      beyond SESSIONS_PENDING - an /info is anybody's to ask, so it never
+      pushes out a session the caller has used (delivery 28). }
     function NewSession(const AClient: string): string;
     { The pairing's token ASession stands for when it is AClient's and
-      lasts (it lasts again); ANonce ('' = none) taken as used. AErr: why
+      still lasts - nothing changed: the proof is checked first. AErr: why
       not. }
-    function SessionToken(const ASession, AClient, ANonce: string; out AErr: string): string;
+    function SessionToken(const ASession, AClient: string; out AErr: string): string;
+    { A call signed with ASession had a good proof: ANonce ('' = none, a
+      /slice address) taken as used - checked and kept in ONE step (delivery
+      28: two at once both passed) - the session lasts again and is proved.
+      False, AErr why, when it is gone or the nonce was used. }
+    function SessionUse(const ASession, AClient, ANonce: string; out AErr: string): Boolean;
     { The token a link 2 call stands for ('' = it carries no proof, or
       AErr why it is refused). }
     function CallToken(ARequest: TFPHTTPConnectionRequest; const ACall: TCall; out AErr: string): string;
@@ -222,6 +238,15 @@ const
   TICKET_TRIES_ALL = 30;
   { Addresses the refused tickets are counted for apart. }
   TICKET_ADDRESSES = 64;
+  { Sessions /info gave a caller that no call has used yet, kept at most
+    (beside the LINK_SESSIONS_PER_CLIENT it has used). }
+  SESSIONS_PENDING = 4;
+  { The longest body of a request read (bytes): the settings' JSON is a
+    few kB; fphttpserver itself would take 2 GB into memory (delivery 28). }
+  BODY_MOST = 1024 * 1024;
+  { How long a connection may send nothing while its request is read (ms) -
+    not while an answer is written: a paused player holds that. }
+  READ_TIMEOUT_MS = 30000;
 
 // "Parameter not used" (5024) is off from here: fphttpserver's events and
 // TStream's methods have their parameters whether they are read or not.
@@ -256,6 +281,23 @@ type
     function Write(const Buffer; Count: Longint): Longint; override;
     { Moves within the window. }
     function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+  end;
+
+  { A connection whose request is limited (delivery 28): a body of at most
+    BODY_MOST, nothing heard for READ_TIMEOUT_MS ends it. }
+  TBookConnection = class(TFPHTTPConnection)
+  protected
+    { Refuses a body longer than BODY_MOST before any of it is taken. }
+    procedure ReadRequestContent(ARequest: TFPHTTPConnectionRequest); override;
+    { The socket's read timeout. }
+    procedure SetupSocket; override;
+  end;
+
+  { fphttpserver's server, with TBookConnection's connections. }
+  TBookHttp = class(TFPHTTPServer)
+  protected
+    { A TBookConnection. }
+    function CreateConnection(Data: TSocketStream): TFPHTTPConnection; override;
   end;
 
   { The thread fphttpserver accepts in (Active := True does not come
@@ -324,6 +366,45 @@ begin
   if FPos > FLength then
     FPos := FLength;
   Result := FPos;
+end;
+
+{ TBookConnection }
+
+procedure TBookConnection.ReadRequestContent(ARequest: TFPHTTPConnectionRequest);
+begin
+  if ARequest.ContentLength > BODY_MOST then
+    raise EHTTPServer.CreateFmt('a body of %d bytes - %d at most', [ARequest.ContentLength, BODY_MOST]);
+  inherited ReadRequestContent(ARequest);
+end;
+
+procedure TBookConnection.SetupSocket;
+var
+  {$ifdef windows}
+  Wait: LongWord;
+  {$else}
+  Wait: record
+    Seconds: PtrInt;
+    Micros: PtrInt;
+  end;
+  {$endif}
+begin
+  inherited SetupSocket;
+  // reading only (SO_RCVTIMEO): TSocketStream.IOTimeout would time the
+  // writes out too, and a player that pauses stops reading its answer
+  {$ifdef windows}
+  Wait := READ_TIMEOUT_MS;
+  {$else}
+  Wait.Seconds := READ_TIMEOUT_MS div 1000;
+  Wait.Micros := 0;
+  {$endif}
+  fpSetSockOpt(Socket.Handle, SOL_SOCKET, SO_RCVTIMEO, @Wait, SizeOf(Wait));
+end;
+
+{ TBookHttp }
+
+function TBookHttp.CreateConnection(Data: TSocketStream): TFPHTTPConnection;
+begin
+  Result := TBookConnection.Create(Self, Data);
 end;
 
 { TServeThread }
@@ -475,13 +556,16 @@ begin
         TLinkSession(FSessions[I]).Free;
         FSessions.Delete(I);
       end;
-    // the caller's oldest beyond the newest LINK_SESSIONS_PER_CLIENT - 1
+    // the caller's oldest not yet used, beyond the newest SESSIONS_PENDING
+    // - 1: whoever asks /info with a paired id (they are announced) pushes
+    // out only sessions nobody has used, never the reader's own (delivery
+    // 28 - four /info calls a second kept a reader out)
     repeat
       Count := 0;
       Oldest := -1;
       OldestTick := High(QWord);
       for I := 0 to FSessions.Count - 1 do
-        if TLinkSession(FSessions[I]).Client = AClient then
+        if (TLinkSession(FSessions[I]).Client = AClient) and not TLinkSession(FSessions[I]).Proved then
         begin
           Inc(Count);
           if TLinkSession(FSessions[I]).Tick < OldestTick then
@@ -490,12 +574,12 @@ begin
             Oldest := I;
           end;
         end;
-      if (Count >= LINK_SESSIONS_PER_CLIENT) and (Oldest >= 0) then
+      if (Count >= SESSIONS_PENDING) and (Oldest >= 0) then
       begin
         TLinkSession(FSessions[Oldest]).Free;
         FSessions.Delete(Oldest);
       end;
-    until (Count < LINK_SESSIONS_PER_CLIENT) or (Oldest < 0);
+    until (Count < SESSIONS_PENDING) or (Oldest < 0);
     S := TLinkSession.Create;
     S.Session := Result;
     S.Client := AClient;
@@ -506,13 +590,46 @@ begin
   end;
 end;
 
-function TBookServer.SessionToken(const ASession, AClient, ANonce: string; out AErr: string): string;
+function TBookServer.SessionToken(const ASession, AClient: string; out AErr: string): string;
 var
-  I, Found, Index: Integer;
-  S: TLinkSession;
+  I: Integer;
+  Found: Boolean;
   Now64: QWord;
 begin
   Result := '';
+  AErr := '';
+  Now64 := GetTickCount64;
+  Found := False;
+  FLock.Enter;
+  try
+    for I := 0 to FSessions.Count - 1 do
+      if TLinkSession(FSessions[I]).Session = LowerCase(ASession) then
+      begin
+        Found := (TLinkSession(FSessions[I]).Client = CleanId(AClient)) and
+          (Now64 - TLinkSession(FSessions[I]).Tick <= QWord(LINK_SESSION_LASTS) * 1000);
+        Break;
+      end;
+  finally
+    FLock.Leave;
+  end;
+  if not Found then
+  begin
+    AErr := LINK_SESSION_GONE;
+    Exit;
+  end;
+  // found by the caller's id, never by a name (12b)
+  Result := FSettings.TokenOfId(AClient);
+  if Result = '' then
+    AErr := LINK_NOT_PAIRED;
+end;
+
+function TBookServer.SessionUse(const ASession, AClient, ANonce: string; out AErr: string): Boolean;
+var
+  I, K, Found, Index, Count, Oldest: Integer;
+  S: TLinkSession;
+  Now64, OldestTick: QWord;
+begin
+  Result := False;
   AErr := '';
   Now64 := GetTickCount64;
   FLock.Enter;
@@ -539,6 +656,8 @@ begin
     end;
     if ANonce <> '' then
     begin
+      // looked for and kept under the same lock: a call sent twice at once
+      // is taken once (delivery 28)
       if S.Nonces.Find(LowerCase(ANonce), Index) then
       begin
         AErr := LINK_USED_AGAIN;
@@ -552,27 +671,35 @@ begin
         AErr := LINK_SESSION_GONE;
         Exit;
       end;
+      S.Nonces.Add(LowerCase(ANonce));
     end;
-  finally
-    FLock.Leave;
-  end;
-  // found by the caller's id, never by a name (12b)
-  Result := FSettings.TokenOfId(AClient);
-  if Result = '' then
-  begin
-    AErr := LINK_NOT_PAIRED;
-    Exit;
-  end;
-  FLock.Enter;
-  try
-    for I := 0 to FSessions.Count - 1 do
-      if TLinkSession(FSessions[I]).Session = LowerCase(ASession) then
-      begin
-        TLinkSession(FSessions[I]).Tick := Now64;
-        if ANonce <> '' then
-          TLinkSession(FSessions[I]).Nonces.Add(LowerCase(ANonce));
-        Break;
-      end;
+    S.Tick := Now64;
+    if not S.Proved then
+    begin
+      S.Proved := True;
+      // the caller's used sessions: its newest LINK_SESSIONS_PER_CLIENT
+      repeat
+        Count := 0;
+        Oldest := -1;
+        OldestTick := High(QWord);
+        for K := 0 to FSessions.Count - 1 do
+          if (TLinkSession(FSessions[K]).Client = S.Client) and TLinkSession(FSessions[K]).Proved then
+          begin
+            Inc(Count);
+            if TLinkSession(FSessions[K]).Tick < OldestTick then
+            begin
+              OldestTick := TLinkSession(FSessions[K]).Tick;
+              Oldest := K;
+            end;
+          end;
+        if (Count > LINK_SESSIONS_PER_CLIENT) and (Oldest >= 0) then
+        begin
+          TLinkSession(FSessions[Oldest]).Free;
+          FSessions.Delete(Oldest);
+        end;
+      until (Count <= LINK_SESSIONS_PER_CLIENT) or (Oldest < 0);
+    end;
+    Result := True;
   finally
     FLock.Leave;
   end;
@@ -600,7 +727,7 @@ begin
       end;
       // the session and the token first, without the nonce: a wrong proof
       // uses no nonce up
-      Result := SessionToken(Session, Client, '', AErr);
+      Result := SessionToken(Session, Client, AErr);
       if Result = '' then
         Exit;
       // the target as the request line has it (ARequest.URL: the path and
@@ -611,7 +738,8 @@ begin
         AErr := LINK_NOT_PAIRED;
         Exit;
       end;
-      Result := SessionToken(Session, Client, Nonce, AErr);
+      if not SessionUse(Session, Client, Nonce, AErr) then
+        Result := '';
       Exit;
     end;
     // a player's /slice: in its address (a player sets no headers)
@@ -625,7 +753,7 @@ begin
         AErr := LINK_NOT_PAIRED;
         Exit;
       end;
-      Result := SessionToken(Session, Client, '', AErr);
+      Result := SessionToken(Session, Client, AErr);
       if Result = '' then
         Exit;
       if not SameSecret(Proof, LinkSliceProof(Result, Session, QueryValue(ACall.Query, 'path'),
@@ -633,7 +761,11 @@ begin
       begin
         Result := '';
         AErr := LINK_NOT_PAIRED;
+        Exit;
       end;
+      // (a slice's address has no nonce: the session lasts again)
+      if not SessionUse(Session, Client, '', AErr) then
+        Result := '';
     end;
   except
     Result := '';
@@ -655,7 +787,7 @@ begin
   if P = 0 then
     raise Exception.CreateFmt('no free port from %d to %d', [FSettings.Port,
       FSettings.Port + LINK_HTTP_PORTS - 1]);
-  FHttp := TFPHTTPServer.Create(nil);
+  FHttp := TBookHttp.Create(nil);
   FHttp.Port := P;
   FHttp.Threaded := True;
   FHttp.OnRequest := @HandleRequest;
@@ -750,10 +882,10 @@ begin
     if (Call.Token = '') and (Copy(Call.Doc, 1, 7) <> '/admin/') then
       Call.Token := QueryValue(Call.Query, 'token');
     // link 2 (delivery 26, 12b): a call signed with a session - the
-    // pairing's token it stands for (the token itself never sent). Never
-    // for /admin/: the admin program speaks with its token
+    // pairing's token it stands for (the token itself never sent). /admin/
+    // too since delivery 28: the admin program signs its calls
     Call.LinkError := '';
-    if (Call.Token = '') and (Copy(Call.Doc, 1, 7) <> '/admin/') then
+    if Call.Token = '' then
       Call.Token := CallToken(ARequest, Call, Call.LinkError);
     // /info's proof is bound to the address the call came in on
     Call.Here := '';
@@ -786,6 +918,12 @@ begin
     if Call.Doc = '/pair/ticket' then
     begin
       DoPairTicket(Call, AResponse);
+      Exit;
+    end;
+    // a proof of the admin token, never the token (delivery 28)
+    if Call.Doc = '/admin/adopt' then
+    begin
+      DoAdopt(Call, AResponse);
       Exit;
     end;
 
@@ -830,12 +968,10 @@ begin
     begin
       Log('http: %s %s from %s: %s', [Call.Method, Call.Doc, Call.From, E.Message]);
       try
-        // an answer half made is dropped
-        if AResponse.ContentStream <> nil then
-        begin
-          AResponse.ContentStream.Free;
-          AResponse.ContentStream := nil;
-        end;
+        // an answer half made is dropped - by the setter alone: it frees the
+        // stream it had (FreeContentStream), so a Free before it freed the
+        // stream twice (delivery 28)
+        AResponse.ContentStream := nil;
         SendError(AResponse, 500, E.Message);
       except
         // nothing more to say
@@ -882,6 +1018,13 @@ begin
   else
     // link 1's: the token sent is good (ReaderTVOS, ReaderVega)
     O.Add('paired', ACall.Paired);
+  // the command line on this computer asks whether this is its own server
+  // before it sends its token (delivery 28): the answer is made with that
+  // token, which only this server and its user's settings file hold, and
+  // bound to the port the question came in on
+  Nonce := LowerCase(QueryValue(ACall.Query, 'control'));
+  if LinkIsNonce(Nonce) and IsLoopback(ACall.From) and (ACall.Here <> '') and (FSettings.LocalToken <> '') then
+    O.Add('control', LinkControlProof(FSettings.LocalToken, FSettings.Id, Nonce, ACall.Here));
   // it takes a ticket of the link site in place of the code
   O.Add('ticket', TakesTickets);
   // beyond the protocol: it has no screen (a code it offers is shown by
@@ -1029,7 +1172,7 @@ begin
   SendJson(AResponse, O);
 end;
 
-function TBookServer.TicketWrongOf(const AFrom: string; AAdd: Boolean): Integer;
+function TBookServer.TicketWrongOf(const AFrom: string; ADelta: Integer): Integer;
 var
   I: Integer;
 begin
@@ -1037,12 +1180,13 @@ begin
   for I := 0 to High(FTicketFrom) do
     if FTicketFrom[I].From = AFrom then
     begin
-      if AAdd then
-        Inc(FTicketFrom[I].Wrong);
+      Inc(FTicketFrom[I].Wrong, ADelta);
+      if FTicketFrom[I].Wrong < 0 then
+        FTicketFrom[I].Wrong := 0;
       Exit(FTicketFrom[I].Wrong);
     end;
   // (more addresses than are counted apart: the count of all holds them)
-  if AAdd and (Length(FTicketFrom) < TICKET_ADDRESSES) then
+  if (ADelta > 0) and (Length(FTicketFrom) < TICKET_ADDRESSES) then
   begin
     SetLength(FTicketFrom, Length(FTicketFrom) + 1);
     FTicketFrom[High(FTicketFrom)].From := AFrom;
@@ -1057,8 +1201,10 @@ var
   Site: TLinkSite;
   Install: TLinkSiteInstall;
   Ended, Good: Boolean;
+  Window: TDateTime;
   O: TJSONObject;
 begin
+  Window := 0;
   if not TakesTickets then
   begin
     SendError(AResponse, 404, APP_SERVER + ' takes no tickets: no account at the link site has it yet');
@@ -1091,7 +1237,16 @@ begin
       FTicketWrong := 0;
       SetLength(FTicketFrom, 0);
     end;
-    Ended := (FTicketWrong >= TICKET_TRIES_ALL) or (TicketWrongOf(ACall.From, False) >= LINK_TICKET_TRIES);
+    Ended := (FTicketWrong >= TICKET_TRIES_ALL) or (TicketWrongOf(ACall.From, 0) >= LINK_TICKET_TRIES);
+    // counted BEFORE the site is asked and taken back when the ticket was
+    // good (delivery 28): counted after, any number sent at once all came
+    // in under the limit while the site was being asked
+    if not Ended then
+    begin
+      Inc(FTicketWrong);
+      TicketWrongOf(ACall.From, 1);
+      Window := FTicketSince;
+    end;
   finally
     FLock.Leave;
   end;
@@ -1119,15 +1274,23 @@ begin
   finally
     Site.Free;
   end;
-  if not Good then
+  if Good then
   begin
     FLock.Enter;
     try
-      Inc(FTicketWrong);
-      TicketWrongOf(ACall.From, True);
+      // (a new minute began meanwhile: nothing of this one to take back)
+      if FTicketSince = Window then
+      begin
+        if FTicketWrong > 0 then
+          Dec(FTicketWrong);
+        TicketWrongOf(ACall.From, -1);
+      end;
     finally
       FLock.Leave;
     end;
+  end
+  else
+  begin
     if Why = '' then
       Why := 'the ticket is not good';
     Log('pairing: a ticket from %s was refused: %s', [ACall.From, Why]);
@@ -1140,6 +1303,19 @@ begin
     Role := ROLE_ADMIN
   else
     Role := ROLE_READER;
+  // the right to manage the server only by link 2 (delivery 28): a
+  // ticket's pairing WITHOUT a nonce answers the token, so a ticket the
+  // admin program handed to whoever announced this server's id - and
+  // passed on here without the nonce - made the stranger an admin. The
+  // admin program of 28 sends a nonce; a reader of link 1 (the TV
+  // readers) still gets its token, until they speak link 2 (12d)
+  if (Nonce = '') and (Role = ROLE_ADMIN) then
+  begin
+    Log('pairing: a ticket of %s from %s came without a nonce - refused (the admin program pairs by link 2 ' +
+      'only: build 28 or later)', [APP_ADMIN, ACall.From]);
+    SendError(AResponse, 403, 'the admin program pairs by link 2 only - update it (build 28 or later)');
+    Exit;
+  end;
   Name := ACall.ClientName;
   if Name = '' then
     Name := Tidy(Install.Title);
@@ -1175,6 +1351,54 @@ begin
   O.Add('ok', True);
   O.Add('token', Token);
   O.Add('role', Role);
+  SendJson(AResponse, O);
+end;
+
+procedure TBookServer.DoAdopt(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
+var
+  Client, Nonce, Proof, Admin, Token, Name: string;
+  O: TJSONObject;
+begin
+  if ACall.Method <> 'POST' then
+  begin
+    SendError(AResponse, 404, 'no such call');
+    Exit;
+  end;
+  if not FLink2 then
+  begin
+    SendError(AResponse, 403, 'link 2 is off on this server (its log says why)');
+    Exit;
+  end;
+  Client := CleanId(Tidy(QueryValue(ACall.Query, 'client')));
+  Nonce := LowerCase(QueryValue(ACall.Query, 'nonce'));
+  Proof := LowerCase(QueryValue(ACall.Query, 'proof'));
+  // (never under the ids the command line's and the admin token's own
+  // pairings are found by)
+  if (Client = '') or (Client = LOCAL_CONTROL_ID) or (Client = 'admin-token') or not LinkIsNonce(Nonce) or
+    (Length(Proof) <> 64) then
+  begin
+    SendError(AResponse, 403, 'that is no proof of the admin token');
+    Exit;
+  end;
+  Admin := FSettings.AdminToken;
+  if (Admin = '') or not SameSecret(Proof, LinkAdminProof(Admin, FSettings.Id, Client, Nonce)) then
+  begin
+    Log('pairing: a proof of the admin token from %s was not good', [ACall.From]);
+    SendError(AResponse, 403, 'that is not this server''s admin token');
+    Exit;
+  end;
+  // the pairing's token made from the admin token at both ends: whoever
+  // passed the call on learns nothing it can use
+  Token := LinkAdminToken(Admin, FSettings.Id, Client);
+  Name := ACall.ClientName;
+  if Name = '' then
+    Name := Client;
+  FSettings.SetPairing(Client, Name, ROLE_ADMIN, 'admin token', Token);
+  Log('pairing: %s paired by the admin token as admin (link 2 - no token sent)', [Name]);
+  O := TJSONObject.Create;
+  O.Add('ok', True);
+  O.Add('proof', LinkPairedProof(Token, Nonce));
+  O.Add('role', ROLE_ADMIN);
   SendJson(AResponse, O);
 end;
 

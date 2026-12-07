@@ -17,10 +17,13 @@ errors are `{"ok":false,"error":"<text>"}` with 400, 401 (no pairing), 403
 - `POST /pair` (the protocol's section 6a): the code is not shown by the
   server - it is in `/admin/status` (`pairing`), for the admin program to
   show. 403 when pairing by the code is turned off.
-- `POST /pair/ticket?client=ID&ticket=T`: the server asks the link site's
-  `check.php`. The answer has `"token"` and `"role"`: `"admin"` when the
-  site says the ticket was given to an installation whose app is
-  `BookManagerAdmin`, else `"reader"`. The pairing is kept under the
+- `POST /pair/ticket?client=ID&ticket=T&nonce=N`: the server asks the link site's
+  `check.php`. The answer has `"proof"` (epubunum's Link-protocol 12c - no
+  token) and `"role"`: `"admin"` when the site says the ticket was given to
+  an installation whose app is `BookManagerAdmin`, else `"reader"`. Without
+  `nonce` (link 1) the answer has `"token"` - for a reader only since
+  delivery 28: a `BookManagerAdmin` ticket without a nonce is 403 (it is
+  spent at the site all the same). The pairing is kept under the
   install id the SITE names, not under `client`. A ticket that is not 64
   characters is 403 at once and is not counted; 429 after 5 tickets the
   site refused in a minute from one address, or 30 from all of them
@@ -39,10 +42,34 @@ A token belongs to a pairing with a role:
 | `reader` | a reader's own code (the server asked it); the 6-digit code a reader asked the server for; a ticket of any other installation | `/books`, `/book`, `/slice`, `/space`, `/taken`, `/bye` |
 | `admin` | a ticket of a `BookManagerAdmin` installation; the settings' admin token | those, and `/admin/...` |
 
-## Calls (all need an admin's token: `X-Link-Token`)
+## Proving the server, and the admin token (delivery 28)
 
-The header only (delivery 24): `token=` in the address, which the link
-takes for a player's `/slice`, is not looked at for `/admin/...`.
+The admin program speaks link 2 (epubunum's Link-protocol 12) and NEVER
+sends a token:
+
+1. `GET /info?client=<its id>&nonce=N`: the server's `"proof"` is checked
+   against the address and port the program called (12a); nothing more
+   goes to a server that does not prove the pairing. It also needs
+   `"headless":true`, `"link":2` and a `"version"` of build 28 or later.
+2. Every `/admin/...` call is signed with the `"session"` that came with
+   the proof (12b: `X-Link-Id`, `X-Link-Session`, `X-Link-Nonce`,
+   `X-Link-Proof`). "session gone": /info again, and the call once more.
+3. A pairing comes from a ticket with a nonce (above) or from the admin
+   token, proved:
+
+| Call | Answer |
+|---|---|
+| `POST /admin/adopt?client=ID&nonce=N&proof=P` | needs no pairing. P = HMAC(admin token, `"bookmanagerd admin <server id> <client id> <nonce>"`). Good: the caller is paired as `admin` under ID (`how` `"admin token"`) with the token K = the first 32 hex digits of HMAC(admin token, `"bookmanagerd admin token <server id> <client id>"`), made at both ends and never sent; the answer is `{"ok":true,"proof":HMAC(K,"link2 paired <nonce>"),"role":"admin"}`. 403 when P is not good or there is no admin token. The pairing stays when the admin token is made again or taken away (`/admin/unpair` ends it) |
+
+The ids and the nonce are lower case; HMAC is the link's (HMAC-SHA256 as
+64 lower-case hex digits, the key the bytes of the token's text).
+
+## Calls (all need an admin's pairing)
+
+Signed with a session as above, or `X-Link-Token` (link 1: the admin
+program before 28, the command line on the server's own computer). The
+header only (delivery 24): `token=` in the address, which the link takes
+for a player's `/slice`, is not looked at for `/admin/...`.
 
 | Call | Answer |
 |---|---|
@@ -82,6 +109,16 @@ at most). `books` and `bytes` are the last look's; a look older than a
 minute is made again behind the answer, for a later one.
 `how` of a pairing made so is `"its code"`.
 
-No token is ever in an answer except the one a pairing call gives its
-caller. The pairing code is only in the state, and the state is only for
+No token is ever in an answer except the one a pairing call of link 1
+gives its caller, and `/admin/token?new=1`'s.
+
+## The command line (delivery 28)
+
+`bookmanagerd` run again on the server's computer sends its own token
+(the settings' `localToken`, taken from 127.0.0.1 only) to the server it
+finds there only after `GET /info?control=N` (N: a nonce) answered
+`"control"`: HMAC(local token, `"bookmanagerd control <server id> <N>
+<address:port the call came in on>"`). The server answers it to
+127.0.0.1 only. Anything else answering with the server's id gets
+nothing, and the command line says so. The pairing code is only in the state, and the state is only for
 an admin.

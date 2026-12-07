@@ -22,7 +22,13 @@
 
   The settings (this program's id, its key at the link site, the tokens
   the servers gave it) are in BookManagerAdmin.ini in the user's
-  configuration folder. *)
+  configuration folder - on Unix its owner's only (delivery 28).
+
+  LINK 2 (delivery 28): the server proves it holds this program's pairing
+  before anything goes to it, and the calls are signed - no token is ever
+  sent (uAdminClient). The admin token typed in is proved to the server,
+  never sent, and gives a pairing of this program's own; a token kept by a
+  build before 28 is taken over the same way the first time. *)
 unit uAdminMain;
 
 {$mode objfpc}{$H+}
@@ -186,8 +192,13 @@ type
     { Finds the server at the address typed and looks whether this
       program may manage it. }
     procedure Connect;
-    { Asks the server's state with the token kept: sets FAdmin. }
+    { Has the server prove the pairing kept, then asks its state: sets
+      FAdmin. A token kept by a build before 28 that the server does not
+      hold as a pairing is taken to be its admin token: proved (never
+      sent), and the pairing it gives kept in its place. }
     procedure TryAdmin;
+    { The token the server gave, kept for it (and in FClient). }
+    procedure KeepToken(const AToken: string);
     { Which buttons can be pressed now. }
     procedure UpdateEnabled;
     { The account group's text. }
@@ -215,7 +226,7 @@ implementation
 {$R *.lfm}
 
 uses
-  DateUtils, LCLIntf, uLinkCommon, uLinkSite, uNet, uVersion;
+  {$ifdef unix} BaseUnix, {$endif} DateUtils, LCLIntf, uLinkCommon, uLinkSite, uNet, uVersion;
 
 // "Parameter not used" (5024) is off from here: an event handler has its
 // Sender whether it reads it or not.
@@ -250,6 +261,8 @@ end;
 { TAdminForm }
 
 procedure TAdminForm.FormCreate(Sender: TObject);
+var
+  IniName: string;
 begin
   FFolders := TStringList.Create;
   FDeviceIds := TStringList.Create;
@@ -257,7 +270,17 @@ begin
   FBrowsePaths := TStringList.Create;
   FFoundAddresses := TStringList.Create;
   ForceDirectories(GetAppConfigDir(False));
-  FIni := TIniFile.Create(IncludeTrailingPathDelimiter(GetAppConfigDir(False)) + 'BookManagerAdmin.ini');
+  IniName := IncludeTrailingPathDelimiter(GetAppConfigDir(False)) + 'BookManagerAdmin.ini';
+  {$ifdef unix}
+  // its owner's only, from its first byte (delivery 28): its key at the
+  // link site gets a ticket - the right to manage - for every server of
+  // the account. TIniFile writes the file in place, so the mode stays
+  fpChmod(ExcludeTrailingPathDelimiter(GetAppConfigDir(False)), &700);
+  if not FileExists(IniName) then
+    TFileStream.Create(IniName, fmCreate, &600).Free;
+  fpChmod(IniName, &600);
+  {$endif}
+  FIni := TIniFile.Create(IniName);
   FId := CleanId(FIni.ReadString('Admin', 'Id', ''));
   if FId = '' then
   begin
@@ -389,7 +412,7 @@ end;
 
 procedure TAdminForm.Connect;
 var
-  Host, Line: string;
+  Host, Address, Line: string;
   Port: Integer;
   Info: TJSONObject;
 begin
@@ -413,7 +436,13 @@ begin
   try
     Say('Looking for a BookManager at ' + Host + ' ...');
     Application.ProcessMessages;
-    Port := FindServerPort(Host, Port, ClientName, Info);
+    // the address in digits: the server's proof is made for the address
+    // called (link 2, delivery 28)
+    Address := ResolveIPv4(Host);
+    if Address <> '' then
+      Port := FindServerPort(Address, Port, ClientName, Info)
+    else
+      Port := 0;
   finally
     Screen.Cursor := crDefault;
   end;
@@ -429,23 +458,35 @@ begin
     FServerId := CleanId(JStr(Info, 'id'));
     FServerName := JStr(Info, 'name');
     FServerTickets := JBool(Info, 'ticket', False);
-    Line := Format('%s'#13#10'at %s:%d, version %s', [FServerName, Host, Port, JStr(Info, 'version', '?')]);
+    Line := Format('%s'#13#10'at %s:%d, version %s', [FServerName, Address, Port, JStr(Info, 'version', '?')]);
     if not JBool(Info, 'headless', False) then
       Line := Line + #13#10'This is a BookManager with a window of its own: it cannot be managed from here.';
   finally
     Info.Free;
   end;
   LabelServer.Caption := Line;
-  FClient := TAdminClient.Create(Host, Port, ClientName);
+  FClient := TAdminClient.Create(Address, Port, ClientName, FId, FServerId);
   FClient.Token := FIni.ReadString('Tokens', FServerId, '');
   FIni.WriteString('Server', 'Address', Format('%s:%d', [Host, Port]));
   Say('Connected to ' + FServerName + '.');
   TryAdmin;
 end;
 
+procedure TAdminForm.KeepToken(const AToken: string);
+begin
+  if FClient <> nil then
+    FClient.Token := AToken;
+  if AToken = '' then
+    FIni.DeleteKey('Tokens', FServerId)
+  else
+    FIni.WriteString('Tokens', FServerId, AToken);
+end;
+
 procedure TAdminForm.TryAdmin;
 var
   Status: TJSONObject;
+  Proved: TProveResult;
+  Kept: string;
 begin
   FAdmin := False;
   if FClient = nil then
@@ -466,6 +507,47 @@ begin
     Exit;
   end;
   try
+    // the server proves it holds our pairing before anything goes to it
+    Proved := FClient.Prove;
+    if Proved = prNotPaired then
+    begin
+      // a token a build before 28 kept may be the server's admin token
+      // itself: proved, never sent - its pairing takes its place
+      Kept := FClient.Token;
+      try
+        FClient.Adopt(Kept);
+        KeepToken(FClient.Token);
+        Proved := FClient.Prove;
+      except
+        on E: EAdmin do
+          if E.Status = 0 then
+            raise
+          else
+            Proved := prNotPaired;
+      end;
+    end;
+    case Proved of
+      prProved:
+        ; // on below
+      prNotPaired:
+        begin
+          KeepToken('');
+          LabelAuth.Caption := 'The server holds no pairing with this program (any more): pair with it.';
+          Say('Connected to ' + FServerName + '. This program may not manage it yet.');
+          UpdateEnabled;
+          Exit;
+        end;
+      prRefused:
+        begin
+          // the token stays kept: it was not sent, and this may be a
+          // stranger at the address - or a server to update
+          FClient.Token := FIni.ReadString('Tokens', FServerId, '');
+          LabelAuth.Caption := FClient.Why;
+          Say('Nothing was sent to ' + FClient.Host + '.');
+          UpdateEnabled;
+          Exit;
+        end;
+    end;
     Status := FClient.Call('GET', '/admin/status');
     try
       FAdmin := True;
@@ -875,8 +957,7 @@ end;
 procedure TAdminForm.ButtonPairClick(Sender: TObject);
 var
   Site: TLinkSite;
-  Ticket: string;
-  Answer: TJSONObject;
+  Ticket, Secret: string;
 begin
   if FClient = nil then
     Exit;
@@ -887,14 +968,32 @@ begin
     Exit;
   end;
   Ticket := '';
+  Secret := '';
+  // nothing is asked of the site for a server this program cannot pair
+  // with by link 2
+  try
+    if not FClient.Check then
+    begin
+      MessageDlg(FClient.Why, mtWarning, [mbOK], 0);
+      Exit;
+    end;
+  except
+    on E: EAdmin do
+    begin
+      Failed(E);
+      Exit;
+    end;
+  end;
   Screen.Cursor := crHourGlass;
   try
     Site := TLinkSite.Create(APP_ADMIN, FId, FSiteKey);
     try
       try
         // the site's word that this program and the server are of one
-        // account, good for two minutes, once
-        Ticket := Site.Ticket(FServerId);
+        // account, good for two minutes, once - and its secret, which the
+        // server is given too: the pairing's token is made from it at
+        // both ends (12c)
+        Ticket := Site.Ticket(FServerId, Secret);
       except
         on E: ELinkSite do
         begin
@@ -912,13 +1011,9 @@ begin
       Site.Free;
     end;
     try
-      Answer := FClient.Call('POST', '/pair/ticket?client=' + UrlEncode(FId) + '&ticket=' + UrlEncode(Ticket));
-      try
-        FClient.Token := JStr(Answer, 'token');
-        FIni.WriteString('Tokens', FServerId, FClient.Token);
-      finally
-        Answer.Free;
-      end;
+      // with a nonce: a proof comes back, never a token (link 2, 12c)
+      FClient.PairTicket(Ticket, Secret);
+      KeepToken(FClient.Token);
     except
       on E: EAdmin do
       begin
@@ -934,21 +1029,29 @@ begin
 end;
 
 procedure TAdminForm.ButtonUseTokenClick(Sender: TObject);
+var
+  Typed: string;
 begin
   if (FClient = nil) or (Trim(EditToken.Text) = '') then
     Exit;
-  FClient.Token := Trim(EditToken.Text);
-  TryAdmin;
-  if FAdmin then
-  begin
-    FIni.WriteString('Tokens', FServerId, FClient.Token);
-    EditToken.Text := '';
-  end
-  else
-  begin
-    FClient.Token := FIni.ReadString('Tokens', FServerId, '');
-    LabelAuth.Caption := 'The server did not take that token.';
+  // read before anything can change the box (delivery 8)
+  Typed := Trim(EditToken.Text);
+  try
+    // proved to the server, never sent (delivery 28): the pairing it gives
+    // is this program's own, and is what is kept - not the admin token
+    FClient.Adopt(Typed);
+  except
+    on E: EAdmin do
+    begin
+      FClient.Token := FIni.ReadString('Tokens', FServerId, '');
+      LabelAuth.Caption := 'The server did not take that token: ' + E.Message;
+      Say(E.Message);
+      Exit;
+    end;
   end;
+  KeepToken(FClient.Token);
+  EditToken.Text := '';
+  TryAdmin;
 end;
 
 procedure TAdminForm.ButtonJoinClick(Sender: TObject);
