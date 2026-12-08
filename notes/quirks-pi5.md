@@ -52,31 +52,51 @@ folder's free space, the folder browser.)
 If Find does not list it, type the Pi's address into Address and Connect:
 broadcasts do not cross from one network to another.
 
-## 4. Apple TV, iPhone, iPad: Avahi
+## 4. Apple TV, iPhone, iPad: Bonjour
 
 These readers find BookManager by Bonjour ONLY. They take no UDP in, and
-the Apple TV has nowhere to type an address. On Linux the server does not
-advertise itself by Bonjour yet; Avahi does it from a file the server
-prints:
+the Apple TV has nowhere to type an address.
 
-    sudo apt install avahi-daemon
-    ./bookmanagerd --avahi | sudo tee /etc/avahi/services/epubunum.service
+**From build 32 the server advertises itself** through avahi-daemon (its
+client library, `libavahi-client.so.3`, loaded at the start - nothing to
+build against). Whether the Pi has the library already is not known: if
+the log says it is not there, `sudo apt install libavahi-client3`. The
+log:
 
-Avahi takes the file up by itself; no restart. (Seen: the Apple TV found
-the server, was paired by its code from the admin program's Devices tab,
-listed the books, opened one and played its sound.)
+    bonjour: on the network as "<name>._epubunum._tcp.local" on port 47821 (by avahi-daemon)
 
-**The file is a snapshot.** It holds the server's name, id, version and
-PORT as they were when it was printed. Print it again after `--name`,
-`--port`, or a rename from the admin program. A file that says another
-port than the server listens on looks like this on the Apple TV, every 10
-seconds, for as long as it lasts:
+A rename is advertised again at once; avahi-daemon not running at the
+start, stopped or restarted is waited for and the service put back when it
+returns. (Seen in a test machine with Avahi 0.8 and Free Pascal 3.2.2 -
+x86-64 Ubuntu, not the Pi: found by `avahi-browse -rt _epubunum._tcp`, the
+name and port right, the TXT record app / id / v, a rename, the daemon
+killed and started again, the goodbye at a stop. NOT SEEN on the Pi or by
+an Apple TV yet.)
+
+**Delete the Avahi file of the builds before 32:**
+
+    sudo rm /etc/avahi/services/epubunum.service
+
+Left there, it is a snapshot of the name, id, version and PORT of the day
+it was printed. When any of them differs from what the server registers,
+Avahi gives the name to the file and refuses the server's, and the log
+says:
+
+    bonjour: not advertised: the name "<name>" is taken - on this computer most likely by an Avahi file ...
+
+The server tries again every 30 s, so deleting the file is enough - no
+restart. (Seen in the test machine.) It never takes another name ("<name>
+#2"): readers would show the server twice.
+
+Before build 32 the file was the only way, and its snapshot was the
+trouble: a file that said another port than the server listened on looked
+like this on the Apple TV, every 10 seconds, for as long as it lasted:
 
     bonjour: "BookManager on <host>" heard (...)
     bonjour: "BookManager on <host>" gave no address in 5 s
 
-The reader hears the name and cannot connect to it. That is exactly what
-quirk 6.1 caused.
+That is exactly what quirk 6.1 caused. `bookmanagerd --avahi` still
+prints the file, for a Linux without Avahi's client library.
 
 ## 5. The link site (the account): OpenSSL 3
 
@@ -153,14 +173,28 @@ stopped there; build 12.
   started again while an older BookManager still has an address. Close
   the app fully and open it before a test.
 
+### 6.5 A name that is not UTF-8 (cured in build 32)
+
+libdbus, which Avahi's client library speaks through, ABORTS THE WHOLE
+PROCESS on a string that is not UTF-8. A server started without a UTF-8
+locale (LANG unset or C - a bare `su`, some cron and ssh setups) took
+every character past ASCII as '?' or worse: a name set with accents died
+there. (Seen in the test machine.) From build 32 the server's strings are
+UTF-8 whatever the locale (as they were on Windows), and the name is made
+valid UTF-8 before it goes to Avahi. Whether the Pi's service ever ran
+without a UTF-8 locale is not known; from build 32 it does not matter.
+
 ## 7. Not done yet on the Pi
 
+- Build 32's Bonjour on the Pi: the log's `bonjour: on the network as
+  ...` line, the Avahi file deleted, and the Apple TV finding the server
+  without it.
 - Running at boot: `sudo ./bookmanagerd --install-service` (delivery 23)
   writes and starts a systemd unit running this build with --server as
-  sudo's user - the same settings as before, nothing done again. NOT
-  TRIED. `server/bookmanagerd.service` is the by-hand unit for a user of
-  its own (then the folder, the admin token and the activation are done
-  again as that user, and the Avahi file printed again).
-- Bonjour from the server itself, in place of the Avahi file.
+  sudo's user - the same settings as before, nothing done again.
+  `server/bookmanagerd.service` is the by-hand unit for a user of its own
+  (then the folder, the admin token and the activation are done again as
+  that user). Whether the Pi's service is the installed one or the
+  by-hand one has not been said.
 - The quick stop-and-start that proves 6.1's cure, and build 15 on a Pi
   without `libssl-dev`.

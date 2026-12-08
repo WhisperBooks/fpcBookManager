@@ -69,6 +69,14 @@ paths from the repository's root. Never commit or push.
   SysUtils.FindClose) - zip 02.
 - A function's dynamic array result starts as `Result := nil` (FPC warns
   on SetLength of a result not yet set).
+- THE CLOUD WORKSPACE CAN BUILD AND RUN THE SERVER (delivery 32):
+  `apt-get install fpc-3.2.2 fp-units-net fp-units-fcl fp-units-base`
+  (Ubuntu noble's 3.2.2+dfsg-32, the Pi's version) builds bookmanagerd and
+  linktest for x86-64 Linux; `avahi-daemon avahi-utils` with
+  `dbus-daemon --system --fork` and `avahi-daemon -D --no-rlimits` runs
+  Bonjour. Compile and run there before delivering what Linux runs; say
+  what was seen there and what still wants the Pi (aarch64), Windows or the
+  admin program (no Lazarus there).
 
 ## Session handover (2026-12-02, after delivery 18) - READ THIS FIRST
 
@@ -894,4 +902,68 @@ common/uVersion.pas; no code.
 - OFFERED, not taken up: a GitHub Actions job that builds both programs
   and runs linktest at every push.
 
-Last number used: 31
+Delivery 32 (on top of 31): BONJOUR FROM THE SERVER ON LINUX - the
+Avahi file is no longer needed. The owner 2026-12-08 03:45: "y" to it as
+the next step. COMPILED AND RUN in the cloud workspace (x86-64 Ubuntu
+24.04, FPC 3.2.2+dfsg-32, avahi-daemon 0.8): clean, no hint; linktest
+"all right". NOT on the Pi, not by an Apple TV. Files: server/uBonjour.pas,
+server/bookmanagerd.lpr, common/uVersion.pas (32), README.md,
+notes/quirks-pi5.md, CLAUDE.md.
+- uBonjour, Linux: libavahi-client.so.3 / libavahi-common.so.3 loaded at
+  run time (dynlibs - nothing to build against; not there: the log says
+  so, --avahi still prints a file). TAvahiWorker, a thread of its own,
+  runs Avahi's SIMPLE poll: every Avahi call and callback is on it (so
+  the callbacks may log). Same instance name (dots -> '-') and TXT as
+  Windows; the constructor waits up to BONJOUR_WAIT_MS for the first
+  outcome (FSettled 0/1/2 says who logs it); later outcomes are logged by
+  the thread. The rename path of Serve is unchanged (free, make again).
+- SEEN in the workspace: found by `avahi-browse -rt _epubunum._tcp` (name,
+  port, app / id / v); a rename by `bookmanagerd --name` re-advertised in
+  a second; avahi-daemon absent at the start -> "waiting for
+  avahi-daemon", advertised when it came; the daemon stopped, and killed
+  -9, under a running server -> back in seconds; the goodbye at a stop
+  (nothing browsed after); SIGTERM ends in 0.3 s with the daemon up or
+  down; the library hidden -> the message, the server serves on.
+- AVAHI 0.8'S AVAHI_CLIENT_NO_FAIL waits for a daemon that is not there AT
+  THE START only: a daemon that stops fails the client
+  (AVAHI_CLIENT_FAILURE, "Daemon connection failed (-23)") - seen. FRenew:
+  the thread frees the client (not inside its callback) and makes a new
+  one, which waits in CONNECTING.
+- A NAME TAKEN: an identical Avahi file is no conflict (Avahi shares the
+  same records); a file whose port or version differs takes the name -
+  add_service answers AVAHI_ERR_COLLISION (-8). The log says to delete the
+  file; tried again every BONJOUR_RETRY_MS (30 s); never another name.
+  BUG FOUND AND FIXED BEFORE DELIVERY: FTaken stayed set after the retry's
+  add, and every poll turn reset the group - it spun and never reached
+  ESTABLISHED. FTaken is cleared before each retry.
+- LIBDBUS ABORTS THE PROCESS on a string that is not UTF-8 (seen: "dbus:
+  arguments to dbus_message_iter_append_basic() were incorrect ...
+  _dbus_check_is_valid_utf8"). CleanUtf8 (every byte outside a
+  well-formed character -> '?', controls -> ' ') on the name and the TXT;
+  CutUtf8 to 63 bytes at a character, TrimRight. Tested apart (overlong,
+  surrogate, past U+10FFFF, cut short, emoji).
+- bookmanagerd.lpr: SetMultiByteConversionCodePage(CP_UTF8) and
+  SetMultiByteRTLFileSystemCodePage(CP_UTF8) on every system (were
+  Windows only). A server started without a UTF-8 locale (LANG unset)
+  made every character past ASCII a '?' - in the name sent to Avahi
+  (seen); with it, "Bibliotheque du salon" with its accents and a folder
+  "Ete a Paris" with its accents (1 book found) both right with LANG unset.
+- --avahi's help line: "only where the server cannot advertise itself".
+- BEHAVIOUR THAT CHANGES - TELL THE OWNER:
+  - The Pi: `sudo rm /etc/avahi/services/epubunum.service` after this
+    build. A stale file (another port or version) keeps the server's name
+    to itself; an identical one does no harm.
+  - Linux servers without a UTF-8 locale now keep non-ASCII names and
+    paths as they are (they became '?').
+- NOT KNOWN until it runs on the Pi: aarch64 (the same code, the same
+  library names on Debian 13 - not seen); whether the Pi has
+  libavahi-client3 (the log says); the Apple TV finding the server
+  without the file.
+- TO SEE: the Pi: `git pull`, `fpc -Fu../common bookmanagerd.lpr`, `sudo
+  rm /etc/avahi/services/epubunum.service`, `sudo systemctl restart
+  bookmanagerd`; `journalctl -u bookmanagerd --since today --no-pager |
+  grep bonjour` - "on the network as ..."; `avahi-browse -rt
+  _epubunum._tcp`; the Apple TV app closed and opened (6.4) lists the
+  books.
+
+Last number used: 32

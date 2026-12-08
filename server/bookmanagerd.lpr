@@ -91,7 +91,7 @@ begin
   WriteLn('Other:');
   WriteLn('  --show                            the settings (no secrets) - the running server''s when it runs');
   WriteLn('  --config FILE                     the settings file (default: ', DefaultSettingsFile, ')');
-  WriteLn('  --avahi                           print an Avahi service file (Bonjour, for iPhone / iPad / Apple TV)');
+  WriteLn('  --avahi                           print an Avahi service file (only where the server cannot advertise itself)');
   WriteLn('  --version, --help');
 end;
 
@@ -104,7 +104,10 @@ begin
 end;
 
 { An Avahi service file that advertises the server as the Delphi
-  BookManager advertises itself by Bonjour (the protocol's section 4). }
+  BookManager advertises itself by Bonjour (the protocol's section 4) -
+  since build 32 only for a Linux without Avahi's client library: the
+  server advertises itself (uBonjour), and a file left in
+  /etc/avahi/services that no longer matches takes its name. }
 procedure PrintAvahi(ASettings: TSettings);
 begin
   WriteLn('<?xml version="1.0" standalone="no"?>');
@@ -350,11 +353,13 @@ begin
 end;
 
 begin
-  {$ifdef windows}
-  // names of files and folders are UTF-8 here, as in the link's JSON
+  // names of files and folders are UTF-8 here, as in the link's JSON - on
+  // Linux too (delivery 32): there the RTL took the code page from the
+  // locale, and a server started without a UTF-8 one (LANG unset, or C)
+  // made every character past ASCII a '?' - in its name on the network
+  // (seen), and wherever a string met another code page
   SetMultiByteConversionCodePage(CP_UTF8);
   SetMultiByteRTLFileSystemCodePage(CP_UTF8);
-  {$endif}
   {$ifdef unix}
   // a connection the other end has closed is an error where it is written,
   // not the end of the program (delivery 29). fphttpserver asks for that

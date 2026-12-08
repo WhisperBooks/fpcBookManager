@@ -89,7 +89,7 @@ link 1 is spoken. `server/linktest.lpr` runs the same check on its own:
 **Most readers show a code themselves** (the Apple TV, iPhone, iPad,
 Android phones and TVs, the desktop reader): open the reader's link panel
 ("Get books from BookManager"; an Apple device finds the server by Bonjour,
-which the server does on Windows - on Linux see `--avahi` below), and the
+which the server does itself on Windows and on Linux - see Bonjour below), and the
 reader appears on the admin program's Devices tab. **Ask it to pair**, type the
 code it shows, **Pair**. The server sends its id with its name
 (`notes/Link-id-proposal.md`), for readers that will keep the pairing under
@@ -194,10 +194,27 @@ The ports are the link's: UDP 47820 (announcements), TCP 47821 or the next
 free up to 47830.
 
 **Raspberry Pi:** `--install-service` above; `server/bookmanagerd.service`
-is the same unit for a user of its own, with the steps in its head. For
-iPhone, iPad and Apple TV readers, which find
-BookManager by Bonjour, `bookmanagerd --avahi` prints an Avahi service
-file:
+is the same unit for a user of its own, with the steps in its head.
+
+**Bonjour** (iPhone, iPad and Apple TV readers find BookManager by it
+only): the server advertises itself - on Windows by the system's DNS-SD,
+on Linux by avahi-daemon (build 32), whose client library it loads when it
+starts - nothing to build against. If the log says the library is not
+there:
+
+    sudo apt install avahi-daemon libavahi-client3
+
+The log says `bonjour: on the network as "..." on port ...`. A rename is
+advertised at once, the daemon stopped or started again is waited for.
+The Avahi file of the builds before 32 is **no longer needed - delete it**:
+
+    sudo rm /etc/avahi/services/epubunum.service
+
+Left there, it holds the name and port of the day it was printed: when
+they differ from the server's, the server cannot take its name (the log
+says so, and it tries again every 30 s); when they are the same, it does
+no harm. Where Avahi's client library cannot be had, `bookmanagerd
+--avahi` still prints such a file:
 
     bookmanagerd --avahi | sudo tee /etc/avahi/services/epubunum.service
 
@@ -220,8 +237,7 @@ are in `BookManagerAdmin.ini` in the user's configuration folder.
 
 ## Not built yet
 
-- Bonjour from the server itself on Linux and macOS (Windows has it; on
-  Linux the Avahi file above).
+- Bonjour from the server itself on macOS (Windows and Linux have it).
 - Sending books to a device (offers, uploads), fetching from EpubBuilder,
   covers, an index sent ahead - everything of BookManager that is not
   serving.
@@ -231,9 +247,6 @@ are in `BookManagerAdmin.ini` in the user's configuration folder.
 
 ## Not yet known
 
-- **Builds 28 and 29 are not compiled** - on either system. Everything
-  they changed (CLAUDE.md lists it) is read against Free Pascal 3.2.2's
-  own source and not seen running.
 - Whether the admin program builds for Linux or macOS, and the server for
   macOS (the server on Linux: seen, a Raspberry Pi 5).
 - `fphttpserver` with a 500 MB book sent whole (ranges of one: seen).
