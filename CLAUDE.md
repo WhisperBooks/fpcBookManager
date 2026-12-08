@@ -1203,4 +1203,92 @@ from either end, a proposal. Notes only (it, this file, uVersion 39).
   false / 401 "not paired", sign-out. epubunum's Link-protocol.md decides;
   nothing built. This server's /bye answers ok and does nothing.
 
-Last number used: 39
+Delivery 40 (on top of 39): MAC C - launchd. The owner: "next" (06:28).
+Files: server/uService.pas, server/bookmanagerd.lpr, README.md,
+common/uVersion.pas (40), CLAUDE.md.
+- uService, darwin: --install-service (root; --user or SUDO_USER, never
+  root; `id -u` / `id -g`; the home from `dscl . -read /Users/NAME
+  NFSHomeDirectory`) writes /Library/LaunchDaemons/com.epubunum.
+  bookmanagerd.plist (root:wheel 0644 - launchd's rule): ProgramArguments
+  this program --server [--config], UserName, EnvironmentVariables HOME
+  (the settings are the user's ~/.config one - GetAppConfigDir reads
+  HOME), WorkingDirectory the home, RunAtLoad, KeepAlive {PathState
+  {<the program>: true}} - running while the program is there, started
+  when its disk is mounted - ThrottleInterval 10, stdout/stderr to
+  ~/Library/Logs/bookmanagerd.log (made first as the user's, 0644).
+  A loaded one is booted out first; `launchctl bootstrap system <plist>`.
+  On /Volumes/... it prints AutomountDisksWithoutUserLogin (macOS mounts
+  an external disk at a login only). --uninstall-service: `launchctl
+  bootout system/<label>`, the file removed (settings and log stay).
+  ServiceInstalled / ServiceUser (UserName of the plist) for macOS;
+  ServiceStateCommand ("sudo launchctl print system/...") in --status;
+  NOT_PROVED no longer names systemctl. Help: "(Linux, macOS; sudo)".
+- BUG FOUND BEFORE DELIVERY: the plist's XML comment held
+  "--install-service" - "--" is not allowed in an XML comment (Python's
+  plistlib: "not well-formed"); launchd would have refused the file. The
+  comment names the options without "--". The plist (a path with " & ",
+  a --config with "<") parses with plistlib to the right values.
+- COMPILED for aarch64-darwin and x86_64-darwin up to the assembler: no
+  message, notes included, that Linux has not. Linux built clean (the
+  Linux code is unchanged but for the Run helper's ifdef). NOT RUN on a
+  Mac.
+- NOT KNOWN until it runs: launchctl's answers on macOS 27; whether a
+  launchd daemon running as the user reads /Volumes/SN770 without a TCC
+  question (removable volumes) and is spared the Local Network question
+  (Apple's TN3179 exempts launchd daemons, as far as remembered - not
+  read here); KeepAlive PathState starting it when the disk comes.
+- TO SEE (the Mac): Ctrl+C the server; `git pull`, `fpc -Fu../common
+  bookmanagerd.lpr`; `sudo ./bookmanagerd --install-service` - its lines;
+  `tail ~/Library/Logs/bookmanagerd.log` - "bonjour: on the network";
+  `./bookmanagerd --status` - running yes, service installed; the SHIELD
+  reads; then (the setting if SN770 is external) a restart of the Mac
+  with nobody logged in, and the SHIELD reads again.
+
+Delivery 41 (on top of 40): 40 SEEN ON THE MAC; README's external disk
+made hard to miss (the owner: "That external Mac disk stuff should be in
+the README.md" - it was, in "Started with the Mac", below Linux). Files:
+README.md, CLAUDE.md, common/uVersion.pas (41).
+- 06:33 `sudo ./bookmanagerd --install-service`: wrote the plist, "as
+  simon", the AutomountDisksWithoutUserLogin line (the program on
+  /Volumes/SN770/). The log under launchd: 31 books, Bonjour, "link site:
+  in an account with 12 other installation(s); tickets are taken" -
+  NSURLSession works from the daemon.
+- macOS ASKED BOTH (the owner, 06:34: "asked for both"): the external disk
+  and the local network - a launchd daemon with UserName is not spared
+  them (I had said TN3179 spared daemons: wrong for this one). Answered
+  while he was logged in.
+- 06:38 a rebuild (nothing changed in the code - maybe the same binary)
+  and `sudo launchctl kickstart -k system/com.epubunum.bookmanagerd`:
+  "ending" and a new start in the same second; NO question. NOT SEEN: a
+  build with changed code (an ad-hoc signature changes with the code;
+  if macOS asks again then, sign with a certificate of his own after each
+  build - offered, not done).
+- NOT SEEN YET: a restart of the Mac with nobody logged in (SN770 auto
+  mount set first, if it is external) and the SHIELD reading.
+
+Delivery 42 (on top of 41): THE MAC IS A LIBRARY WITH NOBODY LOGGED IN -
+notes only: notes/quirks-mac.md (new, the Mac's story as quirks-pi5.md is
+the Pi's), README.md, CLAUDE.md, common/uVersion.pas (42).
+- 06:44 reboot, ssh: SN770 mounted (AutomountDisksWithoutUserLogin = 1),
+  the daemon ran, but `GET /book ... Unable to open file
+  "/Volumes/SN770/Books/Project Hail Mary.epub": Operation not
+  permitted` - TCC: the "allow" given at 06:33 while logged in did not
+  cover the daemon with nobody logged in. FULL DISK ACCESS for the
+  program (System Settings) - after the next reboot a book OPENED AND
+  PLAYED (the owner 06:58 "Yes"). Not seen: a build with changed code
+  after it.
+- FILEVAULT is on: after a restart ssh says "This system is locked. To
+  unlock it, use a local account name and password" - the first password
+  unlocks, the second logs in. Nothing runs before the unlock (so "with
+  nobody logged in" = after an unlock). README: authrestart, or FileVault
+  off - his choice.
+- Started before the network (06:54:33): "at :47821" and NSURLErrorDomain
+  -1009. Harmless (read: the announcer asks PrimaryBroadcast every 30 s;
+  /admin/status asks PrimaryAddress each time; AskClaimed keeps Claimed
+  when not reached, and a ticket is checked when it comes). OFFERED, not
+  done: a log line when the address appears.
+- 06:45:30 "the name ... is taken", 06:46:01 on the network again: the
+  Mac's own records still answered after the reboot (its host name went
+  -2 -> -3 the same way). The retry did its job (seen).
+
+Last number used: 42

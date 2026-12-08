@@ -38,7 +38,7 @@ const
     server's id but does not prove it is it (delivery 28). }
   NOT_PROVED = 'something on this computer answers on this server''s ports with its id but does not ' +
     'prove it is this server - nothing was sent to it. A bookmanagerd before build 28: stop it and start ' +
-    'this one with --server (or sudo systemctl restart bookmanagerd). Else another program listens there.';
+    'this one with --server (or restart its service: --status says how). Else another program listens there.';
 
 var
   { Set by Ctrl+C or a signal: the server ends. }
@@ -70,7 +70,7 @@ begin
   WriteLn;
   WriteLn('Run it:');
   WriteLn('  --server                          serve the books until stopped (Ctrl+C, SIGTERM)');
-  WriteLn('  --install-service [--user NAME]   start it with the computer, as NAME or sudo''s user (Linux; sudo)');
+  WriteLn('  --install-service [--user NAME]   start it with the computer, as NAME or sudo''s user (Linux, macOS; sudo)');
   WriteLn('  --uninstall-service               no longer start it with the computer (sudo)');
   WriteLn('  --status                          whether it runs here, and how it is');
   WriteLn;
@@ -347,7 +347,7 @@ end;
 procedure SayService;
 begin
   if ServiceInstalled then
-    WriteLn('service    installed (systemctl status ', SERVICE_NAME, ')')
+    WriteLn('service    installed (', ServiceStateCommand, ')')
   else
     WriteLn('service    not installed (sudo bookmanagerd --install-service starts it with the computer)');
 end;

@@ -194,6 +194,12 @@ epubunum's Delphi reader keep their pairing.
     ./bookmanagerd --add-folder ~/Books
     ./bookmanagerd --server
 
+**Books or the program on an external disk** (`/Volumes/...`): macOS
+mounts such a disk only when someone logs in. For a Mac that serves with
+nobody logged in (started with the Mac, below), tell it once:
+
+    sudo defaults write /Library/Preferences/SystemConfiguration/autodiskmount AutomountDisksWithoutUserLogin -bool true
+
 Started from Terminal for now: it serves until Terminal is closed or
 Ctrl+C. **Name it first** where the Delphi BookManager runs on the same
 Mac - both would be "BookManager on <the Mac>", and Bonjour gives a name to
@@ -206,7 +212,7 @@ by themselves in your account) goes by macOS's own HTTPS, NSURLSession
 (build 37) - no OpenSSL. Until the server is in your account the admin
 program manages it by its admin token (`./bookmanagerd --admin-token`
 prints one, typed into the Server tab once - **Connect** to the server
-first). Not yet: starting with the Mac.
+first). Started with the Mac: below.
 
 ### Started with the computer (Linux)
 
@@ -219,8 +225,51 @@ it fails), enables it for the boot and starts it. Then:
 `systemctl status bookmanagerd`, `journalctl -u bookmanagerd -f` (its
 log), `sudo systemctl restart bookmanagerd` after building it again.
 Its settings are that user's own - the same file `bookmanagerd --nick
-...` run as that user changes, while it runs. Windows and macOS: not yet
+...` run as that user changes, while it runs. Windows: not yet
 (start `bookmanagerd --server` from the system's own start-up).
+
+### Started with the Mac (build 40)
+
+    sudo ./bookmanagerd --install-service     as you (sudo's user), or --user NAME
+    sudo ./bookmanagerd --uninstall-service
+
+Stop the server you started by hand first (Ctrl+C) - the service starts
+its own. `--install-service` writes
+`/Library/LaunchDaemons/com.epubunum.bookmanagerd.plist` (this program,
+where it is, with `--server`, as that user and with that user's home, so
+the settings, the admin token and the account are the same ones) and
+loads it: it runs at once, and at every start of the Mac **with nobody
+logged in**. It is started again when it ends, for as long as the program
+is where it was. Its log: `~/Library/Logs/bookmanagerd.log`
+(`tail -f` it). Its state: `sudo launchctl print
+system/com.epubunum.bookmanagerd`. After building it again: `sudo
+launchctl kickstart -k system/com.epubunum.bookmanagerd`.
+
+**An external disk** (the program or the books on `/Volumes/...`) is
+mounted by macOS only when someone logs in, unless it is told once:
+
+    sudo defaults write /Library/Preferences/SystemConfiguration/autodiskmount AutomountDisksWithoutUserLogin -bool true
+
+The service waits for the program's disk: it starts when the disk is
+there. `--install-service` says so when the program is on such a disk.
+
+**macOS asks twice** at the service's first start (seen, macOS 27): may
+bookmanagerd read the external disk, and may it find devices on the
+local network. Allow both while logged in. With nobody logged in that
+answer does not cover the disk: give the program **Full Disk Access**
+(System Settings > Privacy & Security > Full Disk Access > + > Shift-Cmd-G
+and the program's path) - else a book on an external disk is listed but
+not opened ("Operation not permitted" in the log). Seen: after a reboot
+with nobody logged in, a book played. Whether a build with changed code
+needs it given again is not seen yet.
+
+**FileVault** locks the disk at every restart until a password is given -
+nothing runs before, the service included. Unlock at the Mac or by ssh
+(it offers to: the first password unlocks, the second logs in); `sudo
+fdesetup authrestart` restarts once without it. FileVault off serves after
+any restart, the disk then unencrypted.
+
+`notes/quirks-mac.md` has the Mac's whole story.
 
 The settings are one JSON file, `bookmanagerd.json`, in the user's
 configuration folder (`%LOCALAPPDATA%\bookmanagerd\`,
@@ -277,9 +326,9 @@ are in `BookManagerAdmin.ini` in the user's configuration folder.
 
 ## Not built yet
 
-- macOS (serves, pairs readers, advertises by Bonjour; the link site by
-  NSURLSession from build 37): starting with the Mac without a login
-  (launchd), the admin program.
+- macOS (serves, pairs readers, advertises by Bonjour, the link site by
+  NSURLSession from build 37, started with the Mac by launchd from build
+  40): the admin program.
 - The admin program as the owner's whole control of the server: every
   setting of the command line, stop / restart / start at boot, managing
   only by the owner's account, a build for macOS (the owner 2026-12-08).
