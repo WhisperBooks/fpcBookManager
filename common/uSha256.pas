@@ -144,6 +144,8 @@ begin
   Pad := 64 - ((Length(AData) + 9) mod 64);
   if Pad = 64 then
     Pad := 0;
+  // set before SetLength: FPC hints at a managed variable not yet set
+  Msg := '';
   SetLength(Msg, Length(AData) + 9 + Pad);
   if Length(AData) > 0 then
     Move(AData[1], Msg[1], Length(AData));
@@ -158,6 +160,7 @@ begin
     Compress(State, PByte(@Msg[I]));
     Inc(I, 64);
   end;
+  Result := '';
   SetLength(Result, 32);
   for I := 0 to 7 do
   begin
@@ -172,6 +175,7 @@ function BytesToHex(const ABytes: string): string;
 var
   I: Integer;
 begin
+  Result := '';
   SetLength(Result, Length(ABytes) * 2);
   for I := 1 to Length(ABytes) do
   begin
@@ -194,6 +198,8 @@ begin
   Key := AKey;
   if Length(Key) > 64 then
     Key := Sha256(Key);
+  Inner := '';
+  Outer := '';
   SetLength(Inner, 64);
   SetLength(Outer, 64);
   for I := 1 to 64 do

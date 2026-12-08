@@ -102,7 +102,9 @@ function BrowseFolder(const AFolder: string; ADirs: TStrings; out ABooks: Intege
 implementation
 
 uses
-  DateUtils, {$ifdef windows} Windows, {$endif} {$ifdef unix} BaseUnix, Unix, {$endif} uLog;
+  // Unix gives fpStatFS and its TStatFS (BaseUnix was named too: unused -
+  // the compiler's hint, delivery 48)
+  DateUtils, {$ifdef windows} Windows, {$endif} {$ifdef unix} Unix, {$endif} uLog;
 
 function FreeSpace(const AFolder: string): Int64;
 {$ifdef windows}

@@ -339,7 +339,9 @@ begin
   try
     F := TFileStream.Create('/dev/urandom', fmOpenRead or fmShareDenyNone);
     try
-      F.ReadBuffer(ABuffer, ACount);
+      // by its address: ABuffer is an out parameter, ReadBuffer's a var,
+      // and FPC hinted that it was not set
+      F.ReadBuffer(PByte(@ABuffer)^, ACount);
     finally
       F.Free;
     end;

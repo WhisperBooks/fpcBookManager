@@ -11,7 +11,13 @@ backup/
 *.dbg
 *.exe
 server/bookmanagerd
+server/linktest
 admin/BookManagerAdmin
+# what fpc -s leaves (tools/check-macos.sh cleans up after itself)
+ppas.sh
+symbol_order.fpc
+# macOS's Finder
+.DS_Store
 # never a filled-in settings file
 bookmanagerd.json
 BookManagerAdmin.ini

@@ -16,7 +16,9 @@ notes/Admin-protocol.md.
 ## Rules
 
 - NOTHING IS COMPILED HERE unless Free Pascal is set up: say in every
-  delivery what is not known until it runs - ONCE, in its summary.
+  delivery what is not known until it runs - ONCE, in its summary. It
+  CAN be set up (the workspace rules below): do it, and build, run and
+  check before a delivery - Linux by apt, macOS by tools/check-macos.sh.
 - THE OWNER BUILDS AND TESTS EACH DELIVERY AS IT COMES (2026-12-08 03:32:
   "I build and test incrementally"; 03:35: "fpc is built and tested -
   it's fine / Everything to date has been built and tested"): "NEXT"
@@ -88,15 +90,103 @@ paths from the repository's root. Never commit or push.
   -dAARCH64 (msgtxt.inc made by compiler/utils/msg2inc from the installed
   errore.msg). Never -B in the second pass: it builds the RTL again
   without the define. Compare the hints with a Linux build at the same -vewh:
-  only the difference is the Mac's. The scripts of session 2026-12-08 did
-  this (darwin-check.sh / darwin-check-a64.sh) - not in the repository.
+  only the difference is the Mac's - and make that Linux list FRESH, from
+  the same sources (one made before a change hid two new hints, session
+  2026-12-08). All of it is tools/check-macos.sh (delivery 48):
+  `apt-get install fpc-3.2.2 fpc-source-3.2.2`, then
+  `tools/check-macos.sh <a work folder> aarch64` (or x86_64; a third
+  argument names another program, e.g. server/linktest.lpr). The first
+  run builds the cross compiler and the RTL (a minute); it prints the
+  program's messages and the compiler's exit.
 - DNS-SD's code (macOS) RUNS ON LINUX against Avahi's compatibility
   library: `apt-get install libavahi-compat-libdnssd1`, build with
   `-B -dDNSSD_TEST` (-B: a uBonjour.ppu of the plain build is taken
   otherwise - seen). It takes no flag (Unsupported), so NoAutoRename and a
   taken name are not tried there.
 
-## Session handover (2026-12-02, after delivery 18) - READ THIS FIRST
+## Session handover (2026-12-08, after delivery 48) - READ THIS FIRST
+
+One long session: Bonjour from the server on Linux, then bookmanagerd on
+macOS from nothing to a Mac mini serving with nobody logged in. The
+2026-12-02 handover below is the history before it; "Where things
+stand" is every delivery.
+
+**Seen working** (the owner's machines, build 42 - 47):
+- Raspberry Pi 5, Debian 13, apt's FPC 3.2.2 - build 42, `-B`: clean,
+  linktest, the systemd service, a book read (07:08). Bonjour by
+  avahi-daemon from the server itself (32): the Avahi file deleted, the
+  Mac's `dns-sd -B/-L` found and resolved it.
+- Mac mini, macOS 27.0.1, Apple silicon, fpcupdeluxe's FPC 3.2.4 - built
+  by `sh build-mac.sh` (signed, Apple Development), a launchd daemon as
+  the owner: after a restart, FileVault unlocked by ssh only (no login
+  anywhere), the admin program found both servers, managed the Mac, 31
+  books listed, the SHIELD played one (07:50). Bonjour by mDNSResponder
+  (34), the link site by NSURLSession (37: activation; a ticket - the
+  SHIELD paired by the account after its storage was cleared).
+  notes/quirks-mac.md section 6 HAS EVERY MAC COMMAND - send him there
+  or write the command out; never point back in the chat.
+- Windows: the admin program 0.0.35 (unchanged since 31) manages both.
+- Readers: the NVIDIA SHIELD (an Android TV reader - which app: ask)
+  paired by code with the Mac, later by the account. The Apple TV was
+  away all session; the iOS reader is to be updated (his words).
+
+**The repository** at the start of this handover: build 47 pushed (the
+owner pushes from the Mac now, where he applies the zips: `unzip -o
+~/Downloads/fpcBookManager-NN-topic.zip` in the repository's root - there
+is no `git pull` on the Mac). Verified here from a clone of it: Linux
+built and ran (Bonjour, /info, announcements every 2.004 s), linktest,
+aarch64- and x86_64-darwin compiled. .DS_Store had been pushed from the
+Mac (Finder's; only a folder name in it): 48's .gitignore names it, and
+`git rm --cached .DS_Store` (once, then commit) takes it out.
+
+**Delivered, not yet confirmed**: 48 (this handover; the five hints
+cleared - a code change, so `sh build-mac.sh` on the Mac and a build on
+the Pi bring it).
+
+**Open, in his order** (the plan he chose at 04:17, all four):
+1. THE ADMIN PROGRAM AS THE OWNER'S WHOLE CONTROL OF THE SERVER - every
+   command-line setting in it (port, code pairing, admin token, new id,
+   ...); stop / restart / start at boot from it; managed only by the
+   owner's account (ASK before the admin token goes: it is how a server
+   without internet is managed); a macOS build (Lazarus, Cocoa; uMacHttps
+   is private to itself, so CocoaAll beside it should not clash - not
+   tried). He said "next" to nothing of it yet: offer 1 first. Lazarus is
+   in Ubuntu's apt - the admin program can be built here for Linux before
+   delivering (not tried).
+2. /pair/end (notes/unpair.md) - epubunum's Link-protocol.md first; and
+   the reader's part (a server's "not paired" must drop the token and pair
+   again) - the SHIELD got stuck on it (39).
+3. Small: a log line when the server's address appears (it starts
+   before the network under launchd: "at :47821"); the token box of the
+   admin program greyed until Connect, with no hint why.
+4. Not this repository: ReaderTVOS (many BookManagers apart, its wait
+   text, the browse after DefunctConnection), the token under the id
+   (notes/Link-id-proposal.md), notes/code-only.md.
+
+**What I got wrong this session - do not repeat:**
+- "launchd daemons are spared the Local Network question" (TN3179 from
+  memory): this one, running as the owner, was asked both questions.
+- Hints compared with a Linux list made before the change: two new hints
+  of mine were called "nothing Linux has not". Make the list fresh.
+- "The command from earlier": he cannot find anything earlier. Write it
+  out, every time.
+- `-dDNSSD_TEST` without `-B` ran the plain build's uBonjour.ppu: a test
+  of nothing. A test build always -B, and look that it is the build meant.
+- Install over a running service: bootout returns early, and only stdout
+  was read - "launchctl bootstrap ...:" with nothing after it (44).
+- "Ask it to pair" offered for a reader that was not announcing - a
+  server asks only readers it hears now.
+
+**How he works** (beyond the Rules and the 12-02 list): he is at the Mac
+or on it by ssh; FileVault needs an unlock after every restart (by ssh:
+the first password unlocks, the second logs in); his `fpc` on the Mac is
+~/.local/bin/fpc (fpcupdeluxe's fpc.cfg, -WM11.0,
+-k-no_warn_duplicate_libraries); a Mac build is `sh build-mac.sh`
+(signing; over ssh it asks for the login password to unlock the
+keychain). Short answers; a screenshot or a log with a few words; "next"
+means build and go on.
+
+## Session handover (2026-12-02, after delivery 18)
 
 The first day: from nothing to an Apple TV playing a book from a
 Raspberry Pi. The list below is the state; "Where things stand" under it
@@ -1399,4 +1489,31 @@ notes/quirks-mac.md, uVersion 47).
   admin token goes), a macOS build. Also open: /pair/end (notes/unpair.md,
   epubunum's protocol first), a log line when the address appears.
 
-Last number used: 47
+Delivery 48 (on top of 47): SYNC, VERIFY, SESSION HANDOVER. The owner
+07:55: "sync + verify then write session handover". Files: CLAUDE.md,
+.gitignore, tools/check-macos.sh (new), common/uLinkCommon.pas,
+common/uSha256.pas, server/uBonjour.pas, server/uLibrary.pas,
+common/uVersion.pas (48).
+- SYNC: the repository pulled (8448666 "Mac Done", build 47) is the
+  delivered tree file for file; build-mac.sh mode 100755 in git;
+  .DS_Store tracked (from the Mac) - .gitignore now names it, server/
+  linktest, ppas.sh and symbol_order.fpc (what -Tdarwin -s leaves; the
+  script removes them); `git rm --cached .DS_Store` is his to run.
+- VERIFY (a fresh clone): Linux -B clean, linktest "all right", the
+  server ran (Bonjour, /info 0.0.47, announcements every 2.004 s, a book
+  folder with accents found); aarch64- and x86_64-darwin compiled.
+- FIVE HINTS CLEARED (-vewh; FPC's default settings show none, Lazarus
+  would): uBonjour - the unused TAdvertWorkerClass and ctypes (both mine,
+  34: BaseUnix gives cint); uLibrary - BaseUnix (Unix gives TStatFS too);
+  uSha256 - Msg, Result (2), Inner, Outer set to '' before SetLength;
+  uLinkCommon.SystemRandom - ReadBuffer(PByte(@ABuffer)^, ...) (FillChar
+  takes a var in 3.2.2: the hint moved to it). Now NO message at -vewh on
+  Linux, the DNS-SD test build, aarch64- and x86_64-darwin; linktest's
+  vectors unchanged; the random source made the local token.
+- tools/check-macos.sh: the macOS check as a script of the repository -
+  run from an empty folder for aarch64 and x86_64, both clean, nothing
+  left in the tree; sh -n and shellcheck clean.
+- The session handover above (READ THIS FIRST); the 12-02 one is
+  history now.
+
+Last number used: 48

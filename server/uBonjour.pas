@@ -115,7 +115,8 @@ uses
 {$endif}
 {$ifdef ADVERT_THREAD}
 uses
-  ctypes, dynlibs, BaseUnix, uLog;
+  // (cint and the like come with BaseUnix: ctypes named too was unused)
+  dynlibs, BaseUnix, uLog;
 {$endif}
 
 // "Parameter not used" (5024) off: where nothing advertises the
@@ -329,9 +330,6 @@ type
     { Ends the thread's wait at once (any thread; after Terminate). }
     procedure Wake; virtual;
   end;
-
-  { The worker of this system. }
-  TAdvertWorkerClass = class of TAdvertWorker;
 
 { AText cut to AMost bytes at a character, not inside one (UTF-8). }
 function CutUtf8(const AText: string; AMost: Integer): string;
