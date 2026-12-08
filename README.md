@@ -260,14 +260,25 @@ answer does not cover the disk: give the program **Full Disk Access**
 (System Settings > Privacy & Security > Full Disk Access > + > Shift-Cmd-G
 and the program's path) - else a book on an external disk is listed but
 not opened ("Operation not permitted" in the log). Seen: after a reboot
-with nobody logged in, a book played. Whether a build with changed code
-needs it given again is not seen yet.
+with nobody logged in, a book played.
+
+**Build it signed** (build 45): a build with changed code is a new
+program to macOS, and it asked again (seen). `sh build-mac.sh` in
+`server/` builds, signs the program with your own code-signing identity
+(an "Apple Development" one from Xcode, or one you make - the script's
+head says how) under the name `com.epubunum.bookmanagerd`, and restarts
+the service. Give Full Disk Access to the signed program once; builds
+signed the same way keep it.
 
 **FileVault** locks the disk at every restart until a password is given -
 nothing runs before, the service included. Unlock at the Mac or by ssh
 (it offers to: the first password unlocks, the second logs in); `sudo
 fdesetup authrestart` restarts once without it. FileVault off serves after
 any restart, the disk then unencrypted.
+
+After a build that changes the service's file (build 43: no resource
+limits for it), run `sudo ./bookmanagerd --install-service` again - it
+replaces the service and starts it.
 
 `notes/quirks-mac.md` has the Mac's whole story.
 

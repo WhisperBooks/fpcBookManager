@@ -197,7 +197,9 @@ day):
   first: say what it shows, then the cause, then the zip. Never a cause
   without the line that shows it; when it is read from source and not
   seen, say so.
-- Short answers. A command in full, on one line, ready to paste.
+- Short answers. A command in full, on one line, ready to paste. NEVER
+  point back ("the command from earlier", "as before"): he cannot find
+  anything earlier in the conversation (2026-12-08) - write it out again.
 - He applies the zip, builds (Windows: the Lazarus IDE; Pi: git pull
   and the fpc line), runs and pushes. Each zip says what it goes on top
   of. The title bar and the server's first line give the build that
@@ -1291,4 +1293,98 @@ the Pi's), README.md, CLAUDE.md, common/uVersion.pas (42).
   Mac's own records still answered after the reboot (its host name went
   -2 -> -3 the same way). The retry did its job (seen).
 
-Last number used: 42
+Delivery 43 (on top of 42): ANNOUNCEMENTS UNDER LAUNCHD. Files:
+server/uAnnounce.pas, server/uService.pas, notes/quirks-mac.md, README.md,
+CLAUDE.md, common/uVersion.pas (43).
+- 42 ON THE PI (the owner 07:08): "Everything tested fine on Pi5" - the
+  -B build, linktest, the service, a book (34 - 42's shared changes on
+  aarch64 Linux with apt's 3.2.2).
+- The owner 07:09 "right now Windows doesn't manage Mac": his screenshot
+  showed it DID manage it (connected, "This program may manage the
+  server"); Find had heard only the Pi. tcpdump on the Mac (07:15:44 -
+  07:16:06): the announcements left it every 4.12 - 4.68 s, not 2 - the
+  3 s Find missed them. launchd's "light resource limits" for a daemon
+  without ProcessType (timers stretched: each Sleep(100) ~210 ms; disk
+  throttled). The plist: ProcessType Interactive. uAnnounce: the next
+  announcement by GetTickCount64, not 20 naps counted (Linux, seen: every
+  2.005 s). Linux built clean; the plist parses; aarch64-darwin compiles,
+  nothing Linux has not.
+- TO SEE (the Mac): `git pull`, `fpc -Fu../common bookmanagerd.lpr`,
+  `sudo ./bookmanagerd --install-service` (rewrites the plist, boots the
+  old one out); tcpdump as above - about 2 s; Find hears the Mac. And THE
+  CHANGED CODE's first build after Full Disk Access: does macOS ask
+  again, does a book still open (the log: no "Operation not permitted")?
+
+Delivery 44 (on top of 43): --install-service over a running service on
+macOS. Files: server/uService.pas, notes/quirks-mac.md, CLAUDE.md,
+common/uVersion.pas (44).
+- The owner 07:21, the Mac still on build 40 (43 not pushed yet - "It says
+  v 40"): `sudo ./bookmanagerd --install-service` -> "bookmanagerd:
+  launchctl bootstrap system /Library/LaunchDaemons/com.epubunum.
+  bookmanagerd.plist:" and NOTHING after the colon; the log "07:19:55
+  ending"; the service down. Two faults: (1) bootout returns before the
+  job has gone, a bootstrap at once is refused (taken to be that: the
+  words were lost - by hand, a minute later, is the check); (2) Run read
+  stdout only - RunCommand keeps stderr apart (processbody.inc:
+  RunCommandLoop's errorstring, dropped). Tried here: RunCommand of a sh
+  writing "Bootstrap failed: 5: Input/output error" to stderr gives ''
+  without poStderrToOutPut, the words with it.
+- uService: Run passes [poStderrToOutPut] (Linux's systemctl words too);
+  WaitGone (launchctl print system/<label> until it fails, 10 s at most)
+  after the bootout; the bootstrap tried up to 5 times, 1 s apart; the
+  last words in the exception. Linux built clean; aarch64-darwin compiles,
+  nothing Linux has not.
+- TO SEE: what the manual bootstrap said (07:21); then 43+44 pushed,
+  pulled, built (0.0.44), `sudo ./bookmanagerd --install-service` with the
+  service running - it comes back by itself; tcpdump about 2 s; Find hears
+  the Mac; a book opens (Full Disk Access after a build with changed code).
+
+Delivery 45 (on top of 44): server/build-mac.sh (new) - build, sign,
+restart. Files: server/build-mac.sh, README.md, notes/quirks-mac.md,
+CLAUDE.md, common/uVersion.pas (45).
+- The owner 07:24: "Got 43 this time but it also asked for disk access
+  (I'd already given it)" - A BUILD WITH CHANGED CODE LOSES THE TCC GRANT
+  (Full Disk Access to the ad hoc signed program). With nobody logged in
+  nobody answers: books listed, not opened.
+- build-mac.sh: fpc, then `codesign --force --sign <identity>
+  --identifier com.epubunum.bookmanagerd bookmanagerd` - the identity
+  BOOKMANAGER_SIGN, else the first "Apple Development" (he builds
+  ReaderTVOS: Xcode's), else "BookManager Signing" (self-signed, made in
+  Keychain Access); prints the designated requirement; kickstarts the
+  service when its plist is there. sh -n and shellcheck clean; the awk
+  tried on security's output format. NOT RUN on a Mac (no codesign here).
+  The theory: TCC keeps a grant by the designated requirement, which for
+  a signed program is the identity and the identifier, not the file -
+  read, not seen.
+- Zips may lose the exec bit on Windows: `sh build-mac.sh`.
+- TO SEE: `sh build-mac.sh` - "signed by: Apple Development: ..." and a
+  designated line; Full Disk Access: the old bookmanagerd entry removed,
+  the signed one added; then the NEXT delivery with changed code, built
+  by the script - no question, a book opens.
+
+Delivery 46 (on top of 45): SIGNED BUILDS KEEP FULL DISK ACCESS - seen.
+Files: server/build-mac.sh, notes/quirks-mac.md, CLAUDE.md,
+common/uVersion.pas (46).
+- 07:29 the first signed build: macOS asked both again (a new program to
+  it). 07:32 after a reboot: "library: 0 book(s)" - the Full Disk Access
+  entry still the unsigned program's (an entry keeps the signature of the
+  moment it was added). Renewed (removed, added), reboot: 07:37 "31
+  book(s)". `codesign -dr -`: designated => identifier
+  "com.epubunum.bookmanagerd" and anchor apple generic and certificate
+  leaf[subject.CN] = "Apple Development: ..." - the identity and the name.
+- 07:41 VERSION_BUILD 99 (changed code), `sh build-mac.sh` over ssh:
+  "errSecInternalComponent" - the login keychain locked over ssh; the
+  linker's unsigned program left on disk. `security unlock-keychain
+  ~/Library/Keychains/login.keychain-db` (his password), the script again:
+  signed, the service restarted, 07:42:37 "library: 31 book(s)" - THE
+  GRANT SURVIVED A BUILD WITH CHANGED CODE, over ssh, nobody logged in.
+- build-mac.sh: on a failed codesign it unlocks the login keychain (asks
+  the password) and tries once more. sh -n, shellcheck clean.
+- notes/quirks-mac.md 6 "Doing it - the commands": every command written
+  out in full. THE OWNER (07:41): "Finding anything earlier in the
+  conversation is impossible" - NEVER "the command from earlier": write
+  it out again, every time, ready to paste.
+- His Mac's uVersion said 99 locally: this zip's 46 replaces it.
+- NOT REPORTED: Find hearing the Mac after 43.
+
+Last number used: 46

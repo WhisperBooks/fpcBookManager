@@ -13,7 +13,8 @@
   with --server, as the user named (UserName, with HOME set to that user's
   home, so the settings are the same file), started at boot with nobody
   logged in, kept alive while the program's file is there (KeepAlive
-  PathState: on an external disk it starts when the disk is mounted), its
+  PathState: on an external disk it starts when the disk is mounted),
+  without launchd's resource limits (ProcessType Interactive), its
   log in ~/Library/Logs/bookmanagerd.log - and loads it (launchctl
   bootstrap); --uninstall-service boots it out and removes the file. Both
   as root (sudo). Other systems: not yet (a message). *)
@@ -216,6 +217,10 @@ begin
     '  </dict>' + LineEnding +
     '  <key>ThrottleInterval</key>' + LineEnding +
     '  <integer>10</integer>' + LineEnding +
+    '  <!-- no resource limits, as an app: a server (left out, launchd stretched' + LineEnding +
+    '       its timers - announcements every 4.3 s, not 2 - and limits its disk) -->' + LineEnding +
+    '  <key>ProcessType</key>' + LineEnding +
+    '  <string>Interactive</string>' + LineEnding +
     '  <key>StandardOutPath</key>' + LineEnding +
     '  <string>' + Xml(ALog) + '</string>' + LineEnding +
     '  <key>StandardErrorPath</key>' + LineEnding +
@@ -257,12 +262,14 @@ begin
 end;
 
 {$if defined(linux) or defined(darwin)}
-{ Runs a command: True when it ended well; its output in AOutput. }
+{ Runs a command: True when it ended well; its output in AOutput - its
+  error output too (delivery 44: launchctl says why on stderr, and the
+  owner saw "launchctl bootstrap ...:" with nothing after it). }
 function Run(const AExe: string; const AArgs: array of string; out AOutput: string): Boolean;
 begin
   AOutput := '';
   try
-    Result := RunCommand(AExe, AArgs, AOutput);
+    Result := RunCommand(AExe, AArgs, AOutput, [poStderrToOutPut]);
   except
     on E: Exception do
     begin
@@ -306,6 +313,22 @@ end;
 const
   { launchctl. }
   LAUNCHCTL = '/bin/launchctl';
+
+{ Waits until launchd has no job of the label any more (10 s at most):
+  bootout comes back before the job has gone, and a bootstrap at once is
+  refused (delivery 44, seen). }
+procedure WaitGone;
+var
+  I: Integer;
+  Output: string;
+begin
+  for I := 1 to 40 do
+  begin
+    if not Run(LAUNCHCTL, ['print', 'system/' + SERVICE_LABEL], Output) then
+      Exit;
+    Sleep(250);
+  end;
+end;
 
 { The check both need: root. }
 procedure NeedRoot;
@@ -369,7 +392,7 @@ var
 {$ifdef darwin}
 var
   User, Output, Exe, Config, Home, Log: string;
-  Uid, Gid: Integer;
+  Uid, Gid, Tries: Integer;
   L: TStringList;
 {$endif}
 begin
@@ -428,7 +451,10 @@ begin
   // one that runs already (installed before) goes first - not loaded is
   // no error
   if FileExists(SERVICE_PLIST) then
+  begin
     Run(LAUNCHCTL, ['bootout', 'system/' + SERVICE_LABEL], Output);
+    WaitGone;
+  end;
   L := TStringList.Create;
   try
     L.Text := ServicePlistText(Exe, User, Home, Config, Log);
@@ -441,8 +467,15 @@ begin
   fpChown(SERVICE_PLIST, 0, 0);
   fpChmod(SERVICE_PLIST, &644);
   Result := Format('wrote %s: %s --server as %s', [SERVICE_PLIST, Exe, User]) + LineEnding;
-  if not Run(LAUNCHCTL, ['bootstrap', 'system', SERVICE_PLIST], Output) then
-    raise Exception.Create('launchctl bootstrap system ' + SERVICE_PLIST + ': ' + Output);
+  // a few tries: launchd may still be letting the old job go
+  Tries := 1;
+  while not Run(LAUNCHCTL, ['bootstrap', 'system', SERVICE_PLIST], Output) do
+  begin
+    if Tries >= 5 then
+      raise Exception.Create('launchctl bootstrap system ' + SERVICE_PLIST + ': ' + Output);
+    Inc(Tries);
+    Sleep(1000);
+  end;
   Result := Result +
     'started, and starts with the Mac from now on - with nobody logged in' + LineEnding +
     'its state: ' + ServiceStateCommand + ' - its log: tail -f ' + Log + LineEnding +

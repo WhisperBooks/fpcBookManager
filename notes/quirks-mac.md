@@ -82,9 +82,15 @@ What it also took, in order:
    Settings > Privacy & Security > Full Disk Access > + > (Shift-Cmd-G)
    /Volumes/SN770/src/fpcBookManager/server/bookmanagerd, on. After the
    next reboot a book opened and played. (Seen.)
-   NOT SEEN: whether a build with changed code loses it (the grant
-   follows the program's signature, ad hoc from the linker). If it does,
-   sign each build with a certificate of one's own.
+   A build with changed code LOSES it (seen, build 43: macOS asked for
+   the disk again): the linker signs ad hoc, and the grant follows that
+   signature. From build 45 `sh build-mac.sh` signs every build with the
+   owner's own identity under one name. Seen: Full Disk Access renewed
+   once for the signed program (removed, added again), then a build with
+   changed code (0.0.99) signed by the script - the service restarted over
+   ssh with nobody logged in and saw all 31 books. A Full Disk Access entry
+   keeps the signature the program had when it was ADDED: after the first
+   signing, remove the entry and add it again.
 3. **FileVault**: after a restart the disk is locked until a password is
    given - nothing on it runs, the daemon included. ssh offers to unlock
    it ("This system is locked. To unlock it, use a local account name and
@@ -116,8 +122,71 @@ Bonjour records were still answered on the network for a while (most
 likely a Bonjour sleep proxy). The server waits and takes its name back,
 as built (no "(2)").
 
-## 6. Not done yet on the Mac
+### 5.3 Announcements every 4.3 s under launchd (seen; cured in build 43)
 
-- A build with changed code after Full Disk Access (does it ask again?).
+After the reboot the admin program's Find (it listens 3 s) heard the Pi
+but not the Mac, though the admin program managed the Mac and the SHIELD
+read from it. tcpdump on the Mac: the announcements went out - every 4.12
+to 4.68 s, where the server sends every 2 s. A launchd daemon without a
+ProcessType runs under "light resource limits": its timers are stretched
+(each 100 ms nap of the announcer took about 210 ms) and its disk is
+throttled. From build 43 the plist says ProcessType Interactive (no
+limits, as an app) and the announcer keeps time by the clock. The plist
+is written by --install-service: run it again after building 43.
+
+### 5.4 Installing over a running service (seen; cured in build 44)
+
+`sudo ./bookmanagerd --install-service` with the service running stopped
+it ("ending" in the log) and then said only "bookmanagerd: launchctl
+bootstrap system /Library/LaunchDaemons/com.epubunum.bookmanagerd.plist:"
+- nothing after the colon - and the service was down. launchctl's
+`bootout` comes back before launchd has let the job go, and a `bootstrap`
+right after is refused; its reason went to stderr, which was not read.
+From build 44 the install waits until the old job is gone (`launchctl
+print` fails), tries the bootstrap up to five times a second apart, and
+shows launchctl's own words. By hand, once the old job has gone:
+
+    sudo launchctl bootstrap system /Library/LaunchDaemons/com.epubunum.bookmanagerd.plist
+
+## 6. Doing it - the commands
+
+Every Mac build, at the Mac or by ssh (in server/):
+
+    sh build-mac.sh            or  sh build-mac.sh -B  after a delivery with a new unit
+
+It builds, signs (`signed by: Apple Development: ...`, a `designated =>`
+line), and restarts the service. Over ssh it asks for the login password
+once, to unlock the keychain (codesign says "errSecInternalComponent"
+otherwise - seen).
+
+A delivery applied on the Mac (the zips hold paths from the repository's
+root; 44 before 45 and so on):
+
+    cd /Volumes/SN770/src/fpcBookManager && unzip -o ~/Downloads/fpcBookManager-NN-topic.zip && cd server && sh build-mac.sh
+
+When the service's own file changes (a delivery says so):
+
+    sudo ./bookmanagerd --install-service
+
+Is it serving, and how many books:
+
+    tail -8 ~/Library/Logs/bookmanagerd.log
+    grep "library:" ~/Library/Logs/bookmanagerd.log | tail -1
+
+Its announcements (every 2 s):
+
+    sudo tcpdump -i en0 -n -c 5 udp port 47820 and src host 192.168.1.164
+
+What macOS goes by (the identity and the name, not the file):
+
+    codesign -dr - bookmanagerd
+
+After a restart of the Mac: unlock FileVault by ssh (the first password
+unlocks, the second logs in), nothing else.
+
+## 7. Not done yet on the Mac
+
+- Find hearing the Mac after build 43 (announcements every 2 s) - not
+  reported yet.
 - The admin program for macOS; stop / restart / start at boot from it
   (CLAUDE.md, the owner's plan).

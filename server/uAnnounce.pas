@@ -96,8 +96,9 @@ end;
 
 procedure TAnnouncer.Execute;
 var
-  Turn, I: Integer;
+  Turn: Integer;
   Net: string;
+  Next: QWord;
 begin
   Turn := 0;
   Net := '';
@@ -112,9 +113,12 @@ begin
     except
       // no network now: next time
     end;
-    for I := 1 to LINK_ANNOUNCE_SECONDS * 10 do
-      if not Terminated then
-        Sleep(100);
+    // the next one by the clock, not by counting naps (delivery 43): under
+    // launchd's limits each 100 ms nap took about 210 ms, and the
+    // announcements came every 4.3 s - a 3 s Find missed the Mac
+    Next := GetTickCount64 + QWord(LINK_ANNOUNCE_SECONDS) * 1000;
+    while not Terminated and (GetTickCount64 < Next) do
+      Sleep(100);
   end;
 end;
 
