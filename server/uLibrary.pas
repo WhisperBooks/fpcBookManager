@@ -438,8 +438,10 @@ var
             O.Add('name', Rec.Name);
             O.Add('folder', Top);
             O.Add('size', Int64(Rec.Size));
+            // TimeStamp, not FileDateToDateTime(Time): Time is deprecated
+            // from FPC 3.2.4 (the Mac's), TimeStamp is in 3.2.2 already
             O.Add('modified', FormatDateTime('yyyy"-"mm"-"dd"T"hh":"nn":"ss".000Z"',
-              LocalTimeToUniversal(FileDateToDateTime(Rec.Time))));
+              LocalTimeToUniversal(Rec.TimeStamp)));
             // what a reader may do with it (the link's protocol, section
             // 7): the owner's own books - kept whole, and streamed
             O.Add('downloadable', 'always');

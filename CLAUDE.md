@@ -1060,4 +1060,29 @@ common/uLinkCommon.pas, common/uVersion.pas (34), README.md, CLAUDE.md.
   as ... (by mDNSResponder)"; `dns-sd -B _epubunum._tcp` lists it; the
   admin program on it by `--admin-token`; a reader paired by its code.
 
-Last number used: 34
+Delivery 35 (on top of 34): 34 BUILT ON THE MAC - and the one warning it
+gave. Files: server/uLibrary.pas, README.md, common/uVersion.pas (35),
+CLAUDE.md.
+- The owner 2026-12-08 05:08, his Mac mini (aarch64, macOS): bookmanagerd
+  34 COMPILED AND LINKED. Free Pascal there is 3.2.4-66940ee6 [2026/11/07]
+  from fpcupdeluxe - NOT 3.2.2 (keep the code 3.2.2's: it is the Pi's and
+  the floor). His `fpc` is ~/.local/bin/fpc, a script: with no argument
+  fpcupdeluxe's fpc as it is, else `fpc -n @<its bin>/fpc.cfg -WM11.0 "$@"`
+  (fpcupdeluxe keeps fpc.cfg beside the compiler: without it "Can't find
+  unit system"). The clone is on /Volumes/SN770/src/fpcBookManager.
+- uLibrary.pas(442,59) Warning: Symbol "Time" is deprecated: "use
+  TimeStamp instead" (3.2.4). Rec.TimeStamp now: in 3.2.2 it is
+  FileDateToDateTime(Time) on every system (FindDataTimeToDateTime is
+  declared nowhere in 3.2.2's RTL - read). What 3.2.4's TimeStamp does on
+  Windows, if it declares that function: not read (no 3.2.4 source here).
+- Two Notes, Move "marked as inline is not inlined" (uSha256 149,
+  uLinkCommon 875): FPC's own, shown because fpcupdeluxe's fpc.cfg shows
+  notes; nothing to do.
+- ld: "object file ... was built for newer 'macOS' version (11.0) than
+  being linked (10.15)" for every object, and "-macosx_version_min has
+  been renamed to -macos_version_min": fpcupdeluxe's 3.2.4 links for 10.15
+  by default. -WM11.0 offered (in his script); NOT SEEN whether it quiets
+  them. Harmless: the program links.
+- NOT RUN YET on the Mac (34's TO SEE).
+
+Last number used: 35

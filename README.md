@@ -119,6 +119,14 @@ Homebrew, then the same line:
     cd fpcBookManager/server
     fpc -Fu../common bookmanagerd.lpr
 
+With fpcupdeluxe in place of Homebrew, its `fpc.cfg` lies beside its
+compiler, where `fpc` does not look: pass it, `fpc -n
+@<fpcupdeluxe>/fpc/bin/aarch64-darwin/fpc.cfg ...` (a small `fpc` script
+earlier on the PATH does it every time). On Apple silicon add `-WM11.0`,
+the oldest macOS there is for it - else the linker warns of every file
+that it was "built for newer 'macOS' version (11.0) than being linked
+(10.15)" (harmless).
+
 The quotes are for PowerShell, which splits an argument that begins with a
 dash at its first dot. With fpcupdeluxe, lazbuild is in its `lazarus`
 folder and wants its configuration named:
