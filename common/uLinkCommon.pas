@@ -173,6 +173,13 @@ function MachineName: string;
   @returns(the answer) }
 function LinkIsNonce(const AText: string): Boolean;
 
+{ Whether AText is a program's id as the link writes them (delivery 30;
+  epubunum's uLink.LinkIsId): a UUID - 32 hex digits, or its 36 signs
+  with '-' as the 9th, 14th, 19th and 24th. No braces.
+  @param(AText  what a caller sent)
+  @returns(the answer) }
+function LinkIsId(const AText: string): Boolean;
+
 { HMAC-SHA256 as the link writes it (12): 64 lower-case hex digits.
   @param(AKey  the key's text)
   @param(AText  what is signed)
@@ -703,6 +710,15 @@ begin
     for I := 1 to Length(AText) do
       if not (AText[I] in ['0'..'9', 'a'..'f', 'A'..'F']) then
         Exit(False);
+end;
+
+function LinkIsId(const AText: string): Boolean;
+begin
+  if Length(AText) = 36 then
+    Result := (AText[9] = '-') and (AText[14] = '-') and (AText[19] = '-') and (AText[24] = '-') and
+      LinkIsNonce(StringReplace(AText, '-', '', [rfReplaceAll]))
+  else
+    Result := LinkIsNonce(AText);
 end;
 
 function LinkHmac(const AKey, AText: string): string;

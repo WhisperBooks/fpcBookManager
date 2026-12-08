@@ -102,6 +102,24 @@ begin
   Result := AAddr.sin_addr.s_addr <> 0;
 end;
 
+{ Makes the socket ASocket, not bound yet, one that shares its port
+  (delivery 30): SO_REUSEADDR - enough on Linux and Windows - and on
+  macOS SO_REUSEPORT too, which BSD asks of EVERY program on the port
+  (epubunum's notes/Link-protocol.md 3, its zip 738: the Mac's reader
+  beside BookManager could not bind 47820 and heard nobody). The other
+  BSDs want the same and are not built for.
+  @param(ASocket  the socket) }
+procedure SharePort(ASocket: Longint);
+var
+  Opt: Longint;
+begin
+  Opt := 1;
+  fpSetSockOpt(ASocket, SOL_SOCKET, SO_REUSEADDR, @Opt, SizeOf(Opt));
+  {$ifdef darwin}
+  fpSetSockOpt(ASocket, SOL_SOCKET, SO_REUSEPORT, @Opt, SizeOf(Opt));
+  {$endif}
+end;
+
 { TUdpSender }
 
 constructor TUdpSender.Create;
@@ -138,7 +156,6 @@ end;
 
 constructor TUdpListener.Create(APort: Word);
 var
-  Opt: Longint;
   Addr: TInetSockAddr;
   {$ifdef windows}
   Wait: LongWord;
@@ -154,8 +171,7 @@ begin
   if FSocket < 0 then
     Exit;
   // the admin program's Find, or another BookManager, listens here too
-  Opt := 1;
-  fpSetSockOpt(FSocket, SOL_SOCKET, SO_REUSEADDR, @Opt, SizeOf(Opt));
+  SharePort(FSocket);
   {$ifdef windows}
   Wait := 250;
   {$else}
@@ -321,7 +337,6 @@ var
   S: Longint;
   Addr, From: TInetSockAddr;
   FromLen: TSockLen;
-  Opt: Longint;
   {$ifdef windows}
   Wait: LongWord;
   {$else}
@@ -343,8 +358,7 @@ begin
     Exit;
   try
     // a BookManager of the same machine listens here too
-    Opt := 1;
-    fpSetSockOpt(S, SOL_SOCKET, SO_REUSEADDR, @Opt, SizeOf(Opt));
+    SharePort(S);
     // wake up every quarter of a second to look at the clock
     {$ifdef windows}
     Wait := 250;

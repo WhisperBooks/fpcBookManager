@@ -55,7 +55,7 @@ already. LINK_VERSION stays 1 - a side that does not know `id=` ignores it.
 
 | Where | What |
 |---|---|
-| bookmanagerd (here) | done: `uReaders.pas` sends `id=` on both calls |
+| bookmanagerd (here) | done: `uReaders.pas` sends `id=` on both calls; its own `/pair` and `/pair/confirm` read `id=` and keep the pairing under it (delivery 30) |
 | epubunum `uLink.pas` | TLinkClient.PairAsk / PairConfirm send `&id=`; TLinkServer keeps `token=id:<id>` when given one |
 | epubunum `uReaderStreams.pas` | TokenFor: the id's line first, then the name's |
 | epubunum `uManager.pas` | passes its id to the client |

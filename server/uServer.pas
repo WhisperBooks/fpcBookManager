@@ -142,8 +142,12 @@ type
     FLock: TCriticalSection;
     { The code offered ('' = none). }
     FPairCode: string;
-    { Who asked for it: its id. }
+    { Who asked for it: what its pairing is kept under - the id it gave
+      (FPairHasId), else its client= (a reader's id, 6a; a name). }
     FPairClient: string;
+    { Whether FPairClient is the `id` /pair was given (delivery 30): the
+      pairing is kept under it whatever /pair/confirm's client= says. }
+    FPairHasId: Boolean;
     { Who asked for it: its name. }
     FPairName: string;
     { The code works until then. }
@@ -1095,7 +1099,7 @@ end;
 
 procedure TBookServer.DoPair(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
 var
-  Client, Name: string;
+  Client, Name, PairId: string;
   Blocked, Made: Boolean;
   Wait: Integer;
   O: TJSONObject;
@@ -1111,6 +1115,21 @@ begin
   if Client = '' then
     Client := ACall.From;
   Name := ACall.ClientName;
+  // its id beside its name (delivery 30; Link-protocol 5, epubunum's zip
+  // 697 - client=NAME&id=ID, as the Delphi programs ask): the pairing is
+  // kept under the id, which is what link 2's /info?client=ID looks for -
+  // it was kept under the NAME, and /info found none. Anything but a
+  // UUID is no id: under client= as before (a reader's id, 6a)
+  PairId := CleanId(Tidy(QueryValue(ACall.Query, 'id')));
+  if not LinkIsId(PairId) then
+    PairId := '';
+  if PairId <> '' then
+  begin
+    // (client= is its name here: as written, not lower case)
+    if Name = '' then
+      Name := Tidy(QueryValue(ACall.Query, 'client'));
+    Client := PairId;
+  end;
   if Name = '' then
     Name := Client;
   // /pair needs no token, so anyone on the network can call it: a new
@@ -1134,6 +1153,7 @@ begin
     begin
       FPairCode := NewPairCode;
       FPairClient := Client;
+      FPairHasId := PairId <> '';
       FPairName := Name;
       FPairUntil := IncMinute(Now, LINK_PAIR_MINUTES);
       FPairWrong := 0;
@@ -1160,7 +1180,7 @@ end;
 
 procedure TBookServer.DoPairConfirm(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
 var
-  Client, Code, Why, Name, Token: string;
+  Client, Code, Why, Name, Token, PairId: string;
   Wait: Int64;
   O: TJSONObject;
 begin
@@ -1172,6 +1192,10 @@ begin
     Exit;
   end;
   Client := CleanId(Tidy(QueryValue(ACall.Query, 'client')));
+  // its id, when it sends one beside its name (delivery 30)
+  PairId := CleanId(Tidy(QueryValue(ACall.Query, 'id')));
+  if not LinkIsId(PairId) then
+    PairId := '';
   Code := Trim(QueryValue(ACall.Query, 'code'));
   Why := '';
   Name := '';
@@ -1202,7 +1226,14 @@ begin
     end
     else
     begin
-      if Client = '' then
+      // what the pairing is kept under (delivery 30) - an id before a
+      // name, this call's before /pair's (the code may have been asked
+      // for by one program and typed into another while it was good):
+      // id= here, client= here when it is an id (a reader's, 6a), the
+      // id /pair was given, client= here, /pair's
+      if PairId <> '' then
+        Client := PairId
+      else if (Client = '') or (FPairHasId and not LinkIsId(Client)) then
         Client := FPairClient;
       // the code is right - but never under an id that is paired to MANAGE
       // the server (delivery 29: the id is the caller's to say, and the

@@ -49,8 +49,13 @@ The repository is WhisperBooks/fpcBookManager. Zips are
 fpcBookManager-NN-topic.zip: only the files changed since the one before,
 paths from the repository's root. Never commit or push.
 
-- The owner builds on Windows with Free Pascal 3.2.2 from fpcupdeluxe, in
-  PowerShell: `fpc '-Fu..\common' bookmanagerd.lpr` in server/ (quoted -
+- SINCE 2026-12-07 THE OWNER BUILDS ON THE PI 5 ("fpc is on Pi5":
+  `fpc -Fu../common bookmanagerd.lpr` in server/); epubunum's BookManager
+  runs on his Mac (ARM). Windows is no longer where either is tried -
+  what is written for Windows only (BCryptGenRandom, dnsapi) is not seen
+  running until somebody builds there.
+- Before that the owner built on Windows with Free Pascal 3.2.2 from
+  fpcupdeluxe, in PowerShell: `fpc '-Fu..\common' bookmanagerd.lpr` in server/ (quoted -
   PowerShell splits an argument that begins with a dash at its first dot).
 - The Windows unit has records and functions named as classes and
   functions of other units (TCriticalSection, FindClose, DeleteFile ...):
@@ -825,4 +830,42 @@ notes/Admin-protocol.md, README.md, common/uVersion.pas (29), CLAUDE.md.
 - OFFERED, not done: a GitHub Actions job that builds both programs and
   runs linktest at every push - it would end "NOT COMPILED" for good.
 
-Last number used: 29
+Delivery 30 (on top of 29): what epubunum's comparison of the two servers
+left owed here (its notes/book-server.md 4.31 and 4.32; the owner
+2026-12-08: "next"). NOT COMPILED. Files: common/uLinkCommon.pas,
+common/uNet.pas, common/uVersion.pas, server/uServer.pas,
+notes/Link-id-proposal.md, CLAUDE.md.
+- 29 IS BUILT: the owner 2026-12-07 "built", and pushed it as it was
+  delivered (19cbe2a); "fpc is on Pi5". WHAT RAN after the build, and
+  whether the admin program was built too, he has not said - 29's TO SEE
+  list above is still open.
+- /pair AND /pair/confirm READ `id` (Link-protocol 5, epubunum's zip 697:
+  client=NAME&id=ID - what the Delphi programs send): the pairing was
+  kept under the NAME, and link 2's /info?client=ID found none.
+  uLinkCommon.LinkIsId (a UUID, with or without its four '-'; anything
+  else is no id). uServer: FPairHasId; the pairing is kept under the
+  first of - id= of /pair/confirm, its client= when that is an id (a
+  reader's, 6a), the id /pair was given, client= of /pair/confirm,
+  /pair's. (epubunum's own server takes /pair's id only.) With an id,
+  client= is the NAME shown and logged. ReaderMayTake checks what it is
+  kept under, as before. A pairing made BEFORE under a program's name
+  stays in the list until the owner takes it out.
+- UDP 47820 ON A MAC: uNet.SharePort - SO_REUSEADDR as before and, under
+  `darwin`, SO_REUSEPORT (read in FPC 3.2.2's
+  packages/rtl-extra/src/darwin/unxsockh.inc: $0200); both sockets that
+  bind the port use it (TUdpListener, ListenForPeers). On Linux and
+  Windows nothing changes. NOT BUILT FOR macOS: nobody has seen it there.
+- OWED TO epubunum's notes (its own zip, after this is built): book-
+  server.md 4.31 and 4.32 closed, and Link-protocol.md 5's /pair row
+  ("its own /pair does not read it yet").
+- NOT KNOWN until built: nothing new of FPC's is used but SO_REUSEPORT
+  (darwin only - the Pi's build does not compile that line).
+- TO SEE: the Pi: `git pull`, build, restart; the admin program finds it
+  and a reader is heard as before (the shared port). Then the Delphi
+  reader paired BY THE CODE: the admin program lists it under its id (a
+  UUID), not its name, and the reader lists books - or by hand,
+  `curl -X POST 'http://<pi>:47821/pair?client=Test&id=<a UUID>'`, the
+  code from the admin program, `/pair/confirm?client=Test&id=<the
+  UUID>&code=NNNNNN`: the pairing's id is the UUID.
+
+Last number used: 30
