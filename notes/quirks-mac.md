@@ -132,7 +132,8 @@ ProcessType runs under "light resource limits": its timers are stretched
 (each 100 ms nap of the announcer took about 210 ms) and its disk is
 throttled. From build 43 the plist says ProcessType Interactive (no
 limits, as an app) and the announcer keeps time by the clock. The plist
-is written by --install-service: run it again after building 43.
+is written by --install-service: run it again after building 43. Seen
+(build 46): Find heard both servers.
 
 ### 5.4 Installing over a running service (seen; cured in build 44)
 
@@ -184,9 +185,13 @@ What macOS goes by (the identity and the name, not the file):
 After a restart of the Mac: unlock FileVault by ssh (the first password
 unlocks, the second logs in), nothing else.
 
-## 7. Not done yet on the Mac
+## 7. Seen working (2026-12-08 07:50, build 46)
 
-- Find hearing the Mac after build 43 (announcements every 2 s) - not
-  reported yet.
+A restart; FileVault unlocked by ssh (the first password only - no
+login, anywhere); then the admin program on Windows found both servers,
+managed the Mac and listed its 31 books, and the SHIELD played a Mac
+book.
+
+## 8. Not done yet on the Mac
 - The admin program for macOS; stop / restart / start at boot from it
   (CLAUDE.md, the owner's plan).

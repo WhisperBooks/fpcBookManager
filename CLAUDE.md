@@ -1387,4 +1387,16 @@ common/uVersion.pas (46).
 - His Mac's uVersion said 99 locally: this zip's 46 replaces it.
 - NOT REPORTED: Find hearing the Mac after 43.
 
-Last number used: 46
+Delivery 47 (on top of 46): THE MAC IS DONE - notes only (this file,
+notes/quirks-mac.md, uVersion 47).
+- The owner 07:50, build 46: a restart, FileVault unlocked by ssh (the
+  first password only, no login anywhere): "Both servers found" (Find -
+  43's announcements seen), "31 Books in library (via Admin)", "Book
+  plays" (the SHIELD). Mac A, B and C all seen.
+- NEXT (the owner's plan of 04:17): the admin program as the owner's whole
+  control of the server - every command-line setting, stop / restart /
+  start at boot, managed only by the owner's account (ask before the
+  admin token goes), a macOS build. Also open: /pair/end (notes/unpair.md,
+  epubunum's protocol first), a log line when the address appears.
+
+Last number used: 47
