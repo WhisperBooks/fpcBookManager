@@ -966,4 +966,22 @@ notes/quirks-pi5.md, CLAUDE.md.
   _epubunum._tcp`; the Apple TV app closed and opened (6.4) lists the
   books.
 
-Last number used: 32
+Delivery 33 (on top of 32): 32 SEEN ON THE PI - notes only (this file,
+notes/quirks-pi5.md, common/uVersion.pas 33).
+- The owner 2026-12-08 04:07, the Pi's journal: "bonjour: on the network
+  as "BookManager on pi5._epubunum._tcp.local" on port 47821 (by
+  avahi-daemon)" (the line before it, 03:26, was the old build's "only
+  Windows is advertised"). So aarch64 Debian 13 has libavahi-client3, and
+  the Avahi file was deleted (or matched - no "taken" line).
+- His Mac, 04:09: `dns-sd -B _epubunum._tcp` -> "BookManager on pi5" on
+  interfaces 7 and 15; `dns-sd -L "BookManager on pi5" _epubunum._tcp` ->
+  "can be reached at pi5.local.:47821", app=BookManager
+  id=a60fad02-2b10-4f16-afb9-43647bbca0c8 v=0.0.32. That is what an Apple
+  reader is given.
+- NOT SEEN: a reader by it. The Apple TV is away "for a while"; the iOS
+  reader "needs updating in a while" (its repository, not this one).
+  When either is back: close the app fully, open it, the server listed.
+- `dns-sd -B` / `-L` on the Mac is the check for Bonjour without a reader
+  - ask for it first next time.
+
+Last number used: 33

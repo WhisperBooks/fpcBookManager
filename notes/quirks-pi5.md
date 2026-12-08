@@ -70,8 +70,14 @@ start, stopped or restarted is waited for and the service put back when it
 returns. (Seen in a test machine with Avahi 0.8 and Free Pascal 3.2.2 -
 x86-64 Ubuntu, not the Pi: found by `avahi-browse -rt _epubunum._tcp`, the
 name and port right, the TXT record app / id / v, a rename, the daemon
-killed and started again, the goodbye at a stop. NOT SEEN on the Pi or by
-an Apple TV yet.)
+killed and started again, the goodbye at a stop. SEEN ON THE PI,
+2026-12-08 04:07, build 32 as a service, the Avahi file deleted:
+"bonjour: on the network as "BookManager on pi5._epubunum._tcp.local" on
+port 47821 (by avahi-daemon)" - libavahi-client3 was there already. The
+owner's Mac, `dns-sd -B _epubunum._tcp` and `dns-sd -L "BookManager on
+pi5" _epubunum._tcp`: found on two interfaces, "can be reached at
+pi5.local.:47821", app=BookManager id=<the Pi's> v=0.0.32. NOT SEEN by an
+Apple TV (away) or the iOS reader (to be updated) yet.)
 
 **Delete the Avahi file of the builds before 32:**
 
@@ -186,9 +192,9 @@ without a UTF-8 locale is not known; from build 32 it does not matter.
 
 ## 7. Not done yet on the Pi
 
-- Build 32's Bonjour on the Pi: the log's `bonjour: on the network as
-  ...` line, the Avahi file deleted, and the Apple TV finding the server
-  without it.
+- Build 32's Bonjour by a reader: the Apple TV (away) or the iOS reader
+  (to be updated) finding the server without the Avahi file. The Pi's log
+  and the Mac's `dns-sd` have seen it (section 4).
 - Running at boot: `sudo ./bookmanagerd --install-service` (delivery 23)
   writes and starts a systemd unit running this build with --server as
   sudo's user - the same settings as before, nothing done again.
