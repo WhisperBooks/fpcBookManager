@@ -1085,4 +1085,28 @@ CLAUDE.md.
   them. Harmless: the program links.
 - NOT RUN YET on the Mac (34's TO SEE).
 
-Last number used: 35
+Delivery 36 (on top of 35): THE MAC SERVES - notes only (this file,
+README.md, common/uVersion.pas 36).
+- 05:17: -WM11.0 in his script (after @fpc.cfg, whose line 310 is
+  -WM10.15 - read by him): the build CLEAN, not one line from ld, the
+  "renamed" line gone too.
+- 05:21, his Mac mini, macOS 27.0.1 (aarch64), build 35 by hand from
+  Terminal: "bookmanagerd 0.0.35 on macOS 27.0.1 (aarch64)" (MacVersion
+  works), settings in ~/.config/bookmanagerd/, "library: 31 book(s), 20.0
+  GB" from /Volumes/SN770/Books (~/Books had none), port 47821, link 2's
+  self-test passed, "bonjour: on the network as "Mac mini library..." on
+  port 47821 (by mDNSResponder)" - TDnsSdWorker on a real Mac.
+- The admin program (Windows, 0.0.35): Find heard "Mac mini library" (the
+  Mac's UDP announcements reach Windows); the token box was greyed while
+  it was still CONNECTED TO THE PI (enabled only while the connected
+  server is not managed by it - Connect first; he did not see that: a
+  hint in the program would help).
+- The NVIDIA SHIELD (Android TV reader) found the Mac's server and offered
+  pairing through the account (cannot work until B: the server cannot ask
+  check.php from macOS) or by its code; by its code from the Devices tab:
+  the owner 05:34 "All works now".
+- Not seen on the Mac: Local Network question (not mentioned), the Delphi
+  BookManager beside it (it was not running), a taken name.
+- NEXT: B, the link site's HTTPS on macOS; then C, launchd.
+
+Last number used: 36

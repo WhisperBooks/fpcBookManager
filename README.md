@@ -125,7 +125,8 @@ compiler, where `fpc` does not look: pass it, `fpc -n
 earlier on the PATH does it every time). On Apple silicon add `-WM11.0`,
 the oldest macOS there is for it - else the linker warns of every file
 that it was "built for newer 'macOS' version (11.0) than being linked
-(10.15)" (harmless).
+(10.15)" (harmless). Seen: with `-WM11.0` after the cfg the build is
+clean.
 
 The quotes are for PowerShell, which splits an argument that begins with a
 dash at its first dot. With fpcupdeluxe, lazbuild is in its `lazarus`
@@ -289,9 +290,9 @@ are in `BookManagerAdmin.ini` in the user's configuration folder.
 ## Not yet known
 
 - Whether the admin program builds for Linux or macOS (the server on
-  Linux: seen, a Raspberry Pi 5). The server for macOS: compiled for
-  aarch64 and x86-64 macOS up to the assembler, not linked or run (build
-  34).
+  Linux: seen, a Raspberry Pi 5). The server on macOS: seen (build 35, a
+  Mac mini, macOS 27, Apple silicon) - serving, Bonjour, a reader paired
+  by its code; Intel Macs: compiled, not run.
 - `fphttpserver` with a 500 MB book sent whole (ranges of one: seen).
 - A request's body is limited to 1 MB, a form with files is refused
   (build 29) and a request that sends nothing for 30 s is dropped (build
