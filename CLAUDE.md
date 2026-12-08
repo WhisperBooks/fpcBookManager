@@ -16,7 +16,13 @@ notes/Admin-protocol.md.
 ## Rules
 
 - NOTHING IS COMPILED HERE unless Free Pascal is set up: say in every
-  delivery what is not known until it runs.
+  delivery what is not known until it runs - ONCE, in its summary.
+- THE OWNER BUILDS AND TESTS EACH DELIVERY AS IT COMES (2026-12-08 03:32:
+  "I build and test incrementally"; 03:35: "fpc is built and tested -
+  it's fine / Everything to date has been built and tested"): "NEXT"
+  AFTER A DELIVERY MEANS IT BUILT AND WAS RIGHT; what is wrong he says.
+  Never ask him for a build before going on, never count deliveries
+  "not compiled", never hold work back for one.
 - Free Pascal 3.2.2 is the floor: nothing newer in the code without
   saying so. No package beyond what comes with FPC (server) and the LCL
   (admin). {$mode objfpc}{$H+} everywhere; strings are UTF-8.
@@ -51,9 +57,9 @@ paths from the repository's root. Never commit or push.
 
 - SINCE 2026-12-07 THE OWNER BUILDS ON THE PI 5 ("fpc is on Pi5":
   `fpc -Fu../common bookmanagerd.lpr` in server/); epubunum's BookManager
-  runs on his Mac (ARM). Windows is no longer where either is tried -
-  what is written for Windows only (BCryptGenRandom, dnsapi) is not seen
-  running until somebody builds there.
+  runs on his Mac (ARM). Windows: he "will build Windows" (2026-12-08
+  03:23, of epubunum's BookManager) - whether bookmanagerd is built
+  there again he has not said.
 - Before that the owner built on Windows with Free Pascal 3.2.2 from
   fpcupdeluxe, in PowerShell: `fpc '-Fu..\common' bookmanagerd.lpr` in server/ (quoted -
   PowerShell splits an argument that begins with a dash at its first dot).
@@ -832,7 +838,9 @@ notes/Admin-protocol.md, README.md, common/uVersion.pas (29), CLAUDE.md.
 
 Delivery 30 (on top of 29): what epubunum's comparison of the two servers
 left owed here (its notes/book-server.md 4.31 and 4.32; the owner
-2026-12-08: "next"). NOT COMPILED. Files: common/uLinkCommon.pas,
+2026-12-08: "next"). BUILT AND TESTED - the owner pushed it as delivered
+(b112a72) and said 03:35 "fpc is built and tested - it's fine"; the
+lines below are as they were written before that. Files: common/uLinkCommon.pas,
 common/uNet.pas, common/uVersion.pas, server/uServer.pas,
 notes/Link-id-proposal.md, CLAUDE.md.
 - 29 IS BUILT: the owner 2026-12-07 "built", and pushed it as it was
@@ -868,4 +876,22 @@ notes/Link-id-proposal.md, CLAUDE.md.
   code from the admin program, `/pair/confirm?client=Test&id=<the
   UUID>&code=NNNNNN`: the pairing's id is the UUID.
 
-Last number used: 30
+Delivery 31 (on top of 30): NOTES ONLY - this file and the number in
+common/uVersion.pas; no code.
+- The owner 2026-12-08 03:35: "fpc is built and tested - it's fine /
+  Everything to date has been built and tested". 28, 29 AND 30 ARE
+  BUILT AND TESTED; their "NOT COMPILED", "NOT KNOWN until built" and
+  TO SEE lists above are how each stood when it was written. He had
+  been asked for a build again and again through a night of "next"s:
+  the rule under "Rules" is the cure.
+- epubunum's side is done too (its zips 743 - 754, all built and tested
+  by him): its notes/book-server.md 4.22 - 4.32 are closed or decided
+  (4.27: no question and no new id in BookManager's window); 4.33 there
+  lists what bookmanagerd lacks by design - README's "Not built yet".
+  Its Link-protocol.md 5 says bookmanagerd's /pair reads `id`.
+- NOT SEEN, because nothing is built for it: macOS (uNet.SharePort's
+  SO_REUSEPORT).
+- OFFERED, not taken up: a GitHub Actions job that builds both programs
+  and runs linktest at every push.
+
+Last number used: 31
