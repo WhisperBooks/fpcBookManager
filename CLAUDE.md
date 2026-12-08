@@ -1109,4 +1109,98 @@ README.md, common/uVersion.pas 36).
   BookManager beside it (it was not running), a taken name.
 - NEXT: B, the link site's HTTPS on macOS; then C, launchd.
 
-Last number used: 36
+Delivery 37 (on top of 36): MAC B - the link site on macOS by
+NSURLSession. The owner 05:36, offered /usr/bin/curl or the frameworks: "I
+think frameworks is better". Files: common/uMacHttps.pas (new),
+common/uLinkSite.pas, README.md, common/uVersion.pas (37), CLAUDE.md.
+- uMacHttps (darwin only): MacHttpsPost - an ephemeral NSURLSession, a
+  POST with Content-Type and User-Agent, timeouts (LINK_SITE_TIMEOUT per
+  request, twice that in all), dataTaskWithRequest:completionHandler: with
+  a C block ({$modeswitch cblocks}, FPC 3.2.2 has it: po_is_block, needs
+  the RTL's blockrtl) made from a method of TMacCall. The block runs on a
+  GCD thread: it only retains the data and the error, keeps the status
+  (respondsToSelector('statusCode')) and sets an RTL event - no string, no
+  exception, no FPC heap. The caller waits 2 x timeout + 5 s, then cancels
+  and waits 5 s more; a call never answered leaves its TMacCall behind.
+  NSURLErrorDomain -1206..-1200 (the secure connection / certificate) and
+  -1022 (ATS) -> "not trusted". An autorelease pool round each call.
+- ONLY FOUNDATION IS LINKED ({$linkframework Foundation}; seen in the
+  check's link command: "-framework Foundation" and nothing else). FPC's
+  own Foundation.pas was NOT used: it pulls CoreGraphics and dozens of
+  univint units; a launchd daemon must not link AppKit and the like
+  (Apple's TN2083). The ten classes used are declared in uMacHttps's
+  implementation over objcbase (which objectivec1 adds by itself - naming
+  it is "Duplicate identifier OBJCBASE"). The admin program on the Mac
+  (LCL Cocoa, CocoaAll) can use the same unit: the declarations are
+  private to it - NOT TRIED.
+- uLinkSite: the OpenSSL section and KnowOpenSsl3 are Linux's (unix and
+  not darwin); the uses clause takes no openssl unit on macOS (the check's
+  start-up table has none - seen); 34's "not reached from macOS yet" gone;
+  SitePost (darwin) over MacHttpsPost, the same ELinkSite words as the
+  others ("not trusted: macOS did not accept its certificate - ...").
+- COMPILED for aarch64-darwin and x86_64-darwin up to the assembler: no
+  message Linux has not; the selectors and the seven classes are in the
+  code (NSAutoreleasePool, NSData, NSMutableURLRequest, NSString, NSURL,
+  NSURLSession, NSURLSessionConfiguration), __NSConcreteStackBlock used.
+  Linux built clean, linktest. NOT RUN: nothing of NSURLSession runs here
+  (GNUstep is not FPC's Objective-C runtime).
+- TO SEE (the Mac, `git pull`, `fpc -B -Fu../common bookmanagerd.lpr`):
+  a key made at the link site, then with the server running
+  `./bookmanagerd --activate KEY` - "joined the account"; the SHIELD's
+  "Try again now" pairs by itself (/pair/ticket asks check.php from the
+  Mac); the admin program's "Pair through my account" for the Mac. If it
+  fails, the log's "link site: ..." line has macOS's own words and code.
+
+Delivery 38 (on top of 37): 37 SEEN ON THE MAC - notes only (this file,
+common/uVersion.pas 38).
+- 05:43 build 37 (-B: a new unit) clean but for FPC's two Move notes and
+  "ld: warning: ignoring duplicate libraries: '-lc'". FPC 3.2.x itself
+  links "-lc -lobjc -lc" for ANY program with {$modeswitch objectivec1}
+  (seen in the check: a program of nothing but cthreads, sysutils and the
+  modeswitch); Xcode's newer ld warns. Not ours: offered for his script
+  `-k-no_warn_duplicate_libraries` after -WM11.0 - not seen yet. (Tried
+  first and taken back: uSettings' own external 'c' fsync was NOT it.)
+- 05:53 `./bookmanagerd --activate KEY` on the running server: "activated
+  - the server is known to the link site", the log "link site: joined
+  the account at https://link.epubunum.com". NSURLSession REACHED THE SITE
+  FROM THE MAC: certificate accepted by macOS, register.php and the claim
+  answered. (He pasted the key in the chat: one use, used.)
+- The ticket check (check.php from the Mac, /pair/ticket) NOT SEEN: the
+  SHIELD did not ask. At 05:49:56 the admin program (MONSTER) had ended
+  its pairing ON THE SERVER; the reader was not told, kept its token, kept
+  listing the Mac's books ("it didn't show any unavailable books"), and
+  after a restart showed "Mac mini library - paired - could not be
+  checked" - the server's /info for its id gives "paired": false and no
+  proof (by the code: TokenOfId finds none). The server logged only
+  "readers: "NVIDIA SHIELD Android TV" has its link panel open". It never
+  tried /pair/ticket.
+- OWED TO THE READER ON THE SHIELD (not this repository - which reader
+  it is, ask): a server's "not paired" (401 on /books, "paired": false of
+  /info) must drop the token, show that server's books unavailable, and
+  pair again - by ticket when both are in the account. Until then the
+  ticket from the Mac is tested when a reader with no pairing with it
+  pairs by the account.
+- His Mac's other entry "Simons-Mac-mini-2.local - paired - not on the
+  network" on the SHIELD: the Delphi BookManager on the same Mac (not
+  running).
+- NEXT: C, launchd (started with the Mac, no login).
+
+Delivery 39 (on top of 38): notes/unpair.md (new) - ending a pairing
+from either end, a proposal. Notes only (it, this file, uVersion 39).
+- 06:04 - 06:21: the SHIELD stuck after its pairing was ended on the
+  server (38): "paired - could not be checked", the Mac's books
+  "Unavailable", no dialog, so not heard, so the server could not ask it
+  (/admin/reader/pair takes only readers heard now - read). Signing out
+  of the site was offered; the owner CLEARED THE READER'S STORAGE on the
+  SHIELD instead: it paired with the Pi and the Mac again BY ITSELF,
+  through the account - so THE MAC'S TICKET CHECK (check.php by
+  NSURLSession) WORKED: "Everything fine again" (06:21). The pairing line
+  itself was not sent.
+- The owner: "Important note that readers should be able to unlink as
+  well as link and that server should handle it properly" -> the note:
+  POST /pair/end (the calling pairing dropped, never another, never the
+  admin token's or the command line's), the reader's duty on "paired":
+  false / 401 "not paired", sign-out. epubunum's Link-protocol.md decides;
+  nothing built. This server's /bye answers ok and does nothing.
+
+Last number used: 39

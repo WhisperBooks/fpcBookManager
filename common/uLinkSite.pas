@@ -35,11 +35,11 @@
     default paths - the package ca-certificates), the name against the
     site's host (X509_check_host, OpenSSL 1.0.2 and later). The calls are
     looked up in the libraries the openssl unit loaded.
-  - macOS (delivery 34): NOT YET - every call raises ELinkSite at once.
-    Free Pascal's openssl unit loads plain libcrypto.dylib first, which on
-    macOS is the system's stub that ABORTS the program loading it; the
-    Mac's own HTTPS is the next step. Books are served and readers pair by
-    their code without the site. *)
+  - macOS (delivery 37): the system's own HTTPS, NSURLSession (uMacHttps),
+    which checks the certificate by itself against macOS's trust store.
+    Never OpenSSL there: Free Pascal's openssl unit loads plain
+    libcrypto.dylib first, which on macOS is the system's stub that ABORTS
+    the program loading it - the openssl units are not even used. *)
 unit uLinkSite;
 
 {$mode objfpc}{$H+}
@@ -175,9 +175,11 @@ function LinkSiteId(const AId: string): string;
 implementation
 
 uses
-  {$ifdef unix} fphttpclient, ssockets, opensslsockets, openssl, dynlibs, {$endif} uLinkCommon;
+  {$if defined(unix) and not defined(darwin)} fphttpclient, ssockets, opensslsockets, openssl, dynlibs, {$endif}
+  {$ifdef darwin} uMacHttps, {$endif}
+  uLinkCommon;
 
-{$ifdef unix}
+{$if defined(unix) and not defined(darwin)}
 // "Parameter not used" (5024) off: fphttpclient's event has its Sender
 // whether it is read or not. BELOW the last uses clause (zip 06).
 {$warn 5024 off}
@@ -358,7 +360,7 @@ begin
 end;
 {$endif}
 
-{$ifdef unix}
+{$if defined(unix) and not defined(darwin)}
 type
   { An OpenSSL call that takes a pointer and gives one. }
   TSitePointerOf = function(AValue: Pointer): Pointer; cdecl;
@@ -584,11 +586,6 @@ var
 begin
   Result := '';
   AStatus := 0;
-  {$ifdef darwin}
-  // before anything of OpenSSL is touched (see the head of this unit)
-  raise ELinkSite.Create(0, 'the link site is not reached from macOS yet (its HTTPS is the next step) - ' +
-    'books are served, and readers pair by their code, without it');
-  {$endif}
   if not SplitSite(ASite, Secure, Host, Port, Base) then
     raise ELinkSite.Create(0, 'the link site''s address is not one: ' + ASite);
   Gate := TSiteGate.Create;
@@ -632,6 +629,32 @@ begin
     Source.Free;
     Answer.Free;
     Gate.Free;
+  end;
+end;
+{$endif}
+
+{$ifdef darwin}
+{ POSTs AText (JSON) to APath of the site ASite as the program AApp: the
+  answer's text, its HTTP status in AStatus. Raises ELinkSite with status
+  0 when the site was not reached or macOS did not trust it. }
+function SitePost(const ASite, APath, AApp, AText: string; out AStatus: Integer): string;
+var
+  Secure, NotTrusted: Boolean;
+  Host, Base, Why: string;
+  Port: Integer;
+begin
+  Result := '';
+  AStatus := 0;
+  if not SplitSite(ASite, Secure, Host, Port, Base) then
+    raise ELinkSite.Create(0, 'the link site''s address is not one: ' + ASite);
+  if not MacHttpsPost(ASite + APath, AApp, 'application/json', AText, LINK_SITE_TIMEOUT, SITE_ANSWER_MOST,
+    AStatus, Result, Why, NotTrusted) then
+  begin
+    AStatus := 0;
+    Result := '';
+    if NotTrusted then
+      raise ELinkSite.Create(0, 'the link site was not trusted: macOS did not accept its certificate - ' + Why);
+    raise ELinkSite.Create(0, 'the link site was not reached: ' + Why);
   end;
 end;
 {$endif}
@@ -850,7 +873,7 @@ begin
   Post('/api/release.php', Signed).Free;
 end;
 
-{$ifdef unix}
+{$if defined(unix) and not defined(darwin)}
 { Free Pascal 3.2.2 looks for libssl.so, then .so.1.1 and older: it does
   not know OpenSSL 3, the only one of a present Linux (Debian 13), where
   plain libssl.so is there only with the development package. Its last

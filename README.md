@@ -140,6 +140,8 @@ answer is taken only when the certificate is good and the site's own.
 
 - Windows: WinHTTP, the system's own - nothing to put beside the
   programs (the OpenSSL DLLs of the builds before 24 are no longer used).
+- macOS: NSURLSession, the system's own (build 37), which checks the
+  certificate against macOS's trust store. Only Foundation is linked.
 - Linux / Raspberry Pi OS: the system's OpenSSL, 3 (`libssl.so.3`)
   included. Free Pascal 3.2.2 does not look for that name by itself; the
   programs add it. Seen working on a Pi 5 with Debian 13 and OpenSSL 3.5
@@ -199,11 +201,12 @@ one of them only (the log says "the name ... is taken"). Beside it this
 server takes the next free port (47822); both hear the readers'
 announcements (build 30). macOS 15 and later ask once whether Terminal may
 find devices on the local network: allow it, or readers are not heard.
-Not yet: the link site (`--activate`, tickets - "not reached from macOS
-yet"), so the admin program (on Windows) manages it by its admin token -
-`./bookmanagerd --admin-token` prints one, typed into the admin program's
-Server tab once - and pairs readers by their code; and starting with the
-Mac.
+The link site (`--activate`, Pair through my account, readers that pair
+by themselves in your account) goes by macOS's own HTTPS, NSURLSession
+(build 37) - no OpenSSL. Until the server is in your account the admin
+program manages it by its admin token (`./bookmanagerd --admin-token`
+prints one, typed into the Server tab once - **Connect** to the server
+first). Not yet: starting with the Mac.
 
 ### Started with the computer (Linux)
 
@@ -274,9 +277,9 @@ are in `BookManagerAdmin.ini` in the user's configuration folder.
 
 ## Not built yet
 
-- macOS (build 34 serves, pairs readers by their code and advertises by
-  Bonjour): the link site (activation, tickets - its HTTPS), starting with
-  the Mac without a login (launchd), the admin program.
+- macOS (serves, pairs readers, advertises by Bonjour; the link site by
+  NSURLSession from build 37): starting with the Mac without a login
+  (launchd), the admin program.
 - The admin program as the owner's whole control of the server: every
   setting of the command line, stop / restart / start at boot, managing
   only by the owner's account, a build for macOS (the owner 2026-12-08).
