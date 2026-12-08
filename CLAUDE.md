@@ -77,6 +77,24 @@ paths from the repository's root. Never commit or push.
   Bonjour. Compile and run there before delivering what Linux runs; say
   what was seen there and what still wants the Pi (aarch64), Windows or the
   admin program (no Lazarus there).
+- MACOS IS COMPILED THERE TOO, UP TO THE ASSEMBLER (delivery 34) - every
+  name and type checked, nothing linked (no Apple linker): `apt-get
+  install fpc-source-3.2.2`, the sources copied to a writable folder; the
+  darwin RTL built by hand with -dFPC_USE_LIBC (system.pp from rtl/bsd with
+  -Us, sysinit.pas on its own, then the RTL units and rtl-extra's sockets
+  through a program that uses them), the packages from source WITHOUT
+  FPC_USE_LIBC (netdb would take cNetDB); `-Tdarwin -s`. For aarch64 (the
+  owner's Mac mini) a cross compiler built from compiler/pp.pas with
+  -dAARCH64 (msgtxt.inc made by compiler/utils/msg2inc from the installed
+  errore.msg). Never -B in the second pass: it builds the RTL again
+  without the define. Compare the hints with a Linux build at the same -vewh:
+  only the difference is the Mac's. The scripts of session 2026-12-08 did
+  this (darwin-check.sh / darwin-check-a64.sh) - not in the repository.
+- DNS-SD's code (macOS) RUNS ON LINUX against Avahi's compatibility
+  library: `apt-get install libavahi-compat-libdnssd1`, build with
+  `-B -dDNSSD_TEST` (-B: a uBonjour.ppu of the plain build is taken
+  otherwise - seen). It takes no flag (Unsupported), so NoAutoRename and a
+  taken name are not tried there.
 
 ## Session handover (2026-12-02, after delivery 18) - READ THIS FIRST
 
@@ -984,4 +1002,62 @@ notes/quirks-pi5.md, common/uVersion.pas 33).
 - `dns-sd -B` / `-L` on the Mac is the check for Bonjour without a reader
   - ask for it first next time.
 
-Last number used: 33
+Delivery 34 (on top of 33): MAC A - bookmanagerd builds, serves and
+advertises on macOS. The owner 2026-12-08 04:17: the Mac mini as the
+library, "always on start at boot - ideally without login" (= launchd,
+delivery C). Plan: A (this), B the link site's HTTPS on macOS, C launchd.
+Files: server/uBonjour.pas, server/uService.pas, common/uLinkSite.pas,
+common/uLinkCommon.pas, common/uVersion.pas (34), README.md, CLAUDE.md.
+- COMPILED for aarch64-darwin and x86_64-darwin up to the assembler (see
+  the rule above): bookmanagerd and linktest, no message the Linux build
+  has not. NOT LINKED, NOT RUN on a Mac: ask for the build's messages
+  first (Homebrew's fpc 3.2.2 and the Xcode tools' linker). Linux built
+  and run again: clean, linktest, every Avahi test of 32 as before.
+- uBonjour: TAdvertWorker (Linux and macOS: the first outcome, Say, Taken,
+  the cleaned name and TXT) under TAvahiWorker (Linux, 32's code) and
+  TDnsSdWorker (macOS): DNSServiceRegister / RefSockFD / ProcessResult /
+  RefDeallocate from /usr/lib/libSystem.B.dylib, loaded at run time;
+  kDNSServiceFlagsNoAutoRename (a taken name said, tried again every 30 s,
+  "give this one a name of its own"); the socket select()ed half a second
+  at a time; ProcessResult failing = mDNSResponder lost, registered again
+  every 5 s; any refusal tried again in 5 s. The port by NtoBE.
+  SEEN on Linux through libdns_sd (-dDNSSD_TEST): registered (port 47821
+  right, TXT three entries), a rename, the goodbye, the daemon absent at
+  the start (-65537 "Unknown", not ServiceNotRunning - so every refusal is
+  retried in 5 s) and restarted under it. NOT SEEN: NoAutoRename and a
+  taken name (the compatibility library takes no flag).
+- uLinkSite on macOS: SitePost raises ELinkSite at once, before OpenSSL is
+  touched - FPC 3.2.2's openssl unit loads plain libcrypto.dylib first
+  (packages/openssl/src/openssl.pas: LoadLib(Value + DLLVersions[i] +
+  '.dylib'), '' first), macOS's stub, which aborts the program (known of
+  macOS since 10.15; not seen here). B replaces this.
+- uLinkCommon: MachineName falls back to uname's node name without its
+  domain (macOS has no /etc/hostname: "Simons-Mac-mini-2"; seen on Linux
+  with /etc/hostname moved away); MachineOs "macOS 15.x" from
+  SystemVersion.plist.
+- uService: off Linux, Result set before the raise, BaseUnix / Unix only
+  on Linux, {$warn 5024 off} - the Mac's compile showed 2 warnings and 3
+  hints there (Windows' compile probably had the first four too: not
+  reported).
+- README: macOS building (xcode-select --install, brew install fpc) and
+  "On a Mac": --name FIRST beside the Delphi BookManager (both are
+  "BookManager on <Mac>"; NoAutoRename leaves one of them unadvertised);
+  the next port; macOS 15's Local Network question for Terminal; the
+  admin program by the admin token (no ticket without the site).
+- THE ADMIN PROGRAM, THE OWNER'S PLAN (2026-12-08 04:17 "I'm starting to
+  think that the admin program should control the server (for owner use
+  only)"; asked which, he chose ALL FOUR): (1) every setting of the
+  command line in the admin program - no Terminal or SSH; (2) stop,
+  restart, start at boot from it; (3) managed only by the owner's account
+  - no typed admin token; (4) a macOS build of the admin program (Lazarus,
+  Cocoa). Not started; after the Mac's A - C, or between - ask. (3)
+  changes how a server with no internet is managed (the admin token is
+  that way today): ask before taking it away.
+- TO SEE (the Mac): `xcode-select --install`, `brew install fpc`, in
+  server/ `fpc -Fu../common bookmanagerd.lpr` - the messages if any;
+  `./bookmanagerd --name "Mac mini library"`, `--add-folder ~/Books`,
+  `--server`: the log's first line "macOS 15...", "bonjour: on the network
+  as ... (by mDNSResponder)"; `dns-sd -B _epubunum._tcp` lists it; the
+  admin program on it by `--admin-token`; a reader paired by its code.
+
+Last number used: 34

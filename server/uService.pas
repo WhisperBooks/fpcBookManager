@@ -52,7 +52,12 @@ function ServiceUser: string;
 implementation
 
 uses
-  process {$ifdef unix}, BaseUnix, Unix{$endif};
+  process {$ifdef linux}, BaseUnix, Unix{$endif};
+
+// "Parameter not used" (5024) off: off Linux InstallService reads none of
+// its parameters - the signature is every system's (delivery 34: the Mac's
+// build said so). BELOW the last uses clause (zip 06).
+{$warn 5024 off}
 
 function ServiceInstalled: Boolean;
 begin
@@ -201,6 +206,7 @@ begin
     'its settings: as ' + User + ', bookmanagerd --show (changes reach it while it runs)' + LineEnding +
     'after building it again: sudo systemctl restart ' + SERVICE_NAME;
   {$else}
+  Result := '';
   raise Exception.Create('--install-service is for Linux (systemd) so far: start bookmanagerd --server from ' +
     'this system''s own start-up');
   {$endif}
@@ -223,6 +229,7 @@ begin
   Run(SystemCtl, ['daemon-reload'], Output);
   Result := 'stopped, no longer started with the computer, and ' + SERVICE_UNIT + ' removed (the settings stay)';
   {$else}
+  Result := '';
   raise Exception.Create('--uninstall-service is for Linux (systemd) so far');
   {$endif}
 end;

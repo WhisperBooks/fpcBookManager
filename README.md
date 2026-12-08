@@ -110,6 +110,15 @@ line:
     cd admin
     lazbuild BookManagerAdmin.lpi
 
+**macOS** (Apple silicon or Intel; build 34 on - the server only so far):
+the Xcode command-line tools (the linker) and Free Pascal 3.2.2 from
+Homebrew, then the same line:
+
+    xcode-select --install
+    brew install fpc
+    cd fpcBookManager/server
+    fpc -Fu../common bookmanagerd.lpr
+
 The quotes are for PowerShell, which splits an argument that begins with a
 dash at its first dot. With fpcupdeluxe, lazbuild is in its `lazarus`
 folder and wants its configuration named:
@@ -168,6 +177,25 @@ the `._Title.epub` a Mac leaves on a USB drive, `.Trash-1000`.
 `--name` changes the server's own name, by which readers other than
 epubunum's Delphi reader keep their pairing.
 
+### On a Mac (build 34)
+
+    ./bookmanagerd --name "Mac mini library"    a name of its own, before the first start
+    ./bookmanagerd --add-folder ~/Books
+    ./bookmanagerd --server
+
+Started from Terminal for now: it serves until Terminal is closed or
+Ctrl+C. **Name it first** where the Delphi BookManager runs on the same
+Mac - both would be "BookManager on <the Mac>", and Bonjour gives a name to
+one of them only (the log says "the name ... is taken"). Beside it this
+server takes the next free port (47822); both hear the readers'
+announcements (build 30). macOS 15 and later ask once whether Terminal may
+find devices on the local network: allow it, or readers are not heard.
+Not yet: the link site (`--activate`, tickets - "not reached from macOS
+yet"), so the admin program (on Windows) manages it by its admin token -
+`./bookmanagerd --admin-token` prints one, typed into the admin program's
+Server tab once - and pairs readers by their code; and starting with the
+Mac.
+
 ### Started with the computer (Linux)
 
     sudo bookmanagerd --install-service       as you (sudo's user), or --user NAME
@@ -197,9 +225,9 @@ free up to 47830.
 is the same unit for a user of its own, with the steps in its head.
 
 **Bonjour** (iPhone, iPad and Apple TV readers find BookManager by it
-only): the server advertises itself - on Windows by the system's DNS-SD,
-on Linux by avahi-daemon (build 32), whose client library it loads when it
-starts - nothing to build against. If the log says the library is not
+only): the server advertises itself - on Windows and macOS (build 34) by
+the system's own DNS-SD, on Linux by avahi-daemon (build 32), whose client
+library it loads when it starts - nothing to build against. If the log says the library is not
 there:
 
     sudo apt install avahi-daemon libavahi-client3
@@ -237,7 +265,12 @@ are in `BookManagerAdmin.ini` in the user's configuration folder.
 
 ## Not built yet
 
-- Bonjour from the server itself on macOS (Windows and Linux have it).
+- macOS (build 34 serves, pairs readers by their code and advertises by
+  Bonjour): the link site (activation, tickets - its HTTPS), starting with
+  the Mac without a login (launchd), the admin program.
+- The admin program as the owner's whole control of the server: every
+  setting of the command line, stop / restart / start at boot, managing
+  only by the owner's account, a build for macOS (the owner 2026-12-08).
 - Sending books to a device (offers, uploads), fetching from EpubBuilder,
   covers, an index sent ahead - everything of BookManager that is not
   serving.
@@ -247,8 +280,10 @@ are in `BookManagerAdmin.ini` in the user's configuration folder.
 
 ## Not yet known
 
-- Whether the admin program builds for Linux or macOS, and the server for
-  macOS (the server on Linux: seen, a Raspberry Pi 5).
+- Whether the admin program builds for Linux or macOS (the server on
+  Linux: seen, a Raspberry Pi 5). The server for macOS: compiled for
+  aarch64 and x86-64 macOS up to the assembler, not linked or run (build
+  34).
 - `fphttpserver` with a 500 MB book sent whole (ranges of one: seen).
 - A request's body is limited to 1 MB, a form with files is refused
   (build 29) and a request that sends nothing for 30 s is dropped (build

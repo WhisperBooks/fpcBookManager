@@ -289,6 +289,7 @@ function LinkSelfTest(out AWhy: string): Boolean;
 implementation
 
 uses
+  {$ifdef unix} BaseUnix, {$endif}
   jsonparser, uSha256;
 
 function CleanId(const AId: string): string;
@@ -638,6 +639,38 @@ begin
   Result := (AFirst >= 0) and (AFirst <= ALast);
 end;
 
+{$ifdef darwin}
+{ macOS's version ("15.2"; '' when not found): ProductVersion of
+  /System/Library/CoreServices/SystemVersion.plist, an XML property list. }
+function MacVersion: string;
+var
+  L: TStringList;
+  T: string;
+  P, Q: Integer;
+begin
+  Result := '';
+  L := TStringList.Create;
+  try
+    try
+      L.LoadFromFile('/System/Library/CoreServices/SystemVersion.plist');
+      T := L.Text;
+      P := Pos('<key>ProductVersion</key>', T);
+      if P = 0 then
+        Exit;
+      Delete(T, 1, P);
+      P := Pos('<string>', T);
+      Q := Pos('</string>', T);
+      if (P > 0) and (Q > P) then
+        Result := Trim(Copy(T, P + 8, Q - P - 8));
+    except
+      Result := '';
+    end;
+  finally
+    L.Free;
+  end;
+end;
+{$endif}
+
 function MachineOs: string;
 {$ifdef unix}
 var
@@ -649,6 +682,12 @@ begin
   Result := 'Windows';
   {$else}
   Result := {$I %FPCTARGETOS%};
+  {$endif}
+  {$ifdef darwin}
+  // "macOS 15.2" (delivery 34): its version is in a property list
+  V := MacVersion;
+  if V <> '' then
+    Result := 'macOS ' + V;
   {$endif}
   {$ifdef unix}
   if FileExists('/etc/os-release') then
@@ -677,6 +716,7 @@ function MachineName: string;
 {$ifdef unix}
 var
   L: TStringList;
+  Node: TUtsName;
 {$endif}
 begin
   Result := Trim(GetEnvironmentVariable('COMPUTERNAME'));
@@ -696,6 +736,18 @@ begin
       end;
     finally
       L.Free;
+    end;
+  end;
+  // macOS has no /etc/hostname and no HOSTNAME (delivery 34): the
+  // kernel's node name, "Simons-Mac-mini-2.local", without its domain
+  if Result = '' then
+  begin
+    Node := Default(TUtsName);
+    if fpUname(Node) = 0 then
+    begin
+      Result := Trim(StrPas(PChar(@Node.Nodename[0])));
+      if Pos('.', Result) > 1 then
+        Result := Copy(Result, 1, Pos('.', Result) - 1);
     end;
   end;
   {$endif}

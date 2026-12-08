@@ -34,7 +34,12 @@
     against the system's certificate authorities (X509_verify_cert, the
     default paths - the package ca-certificates), the name against the
     site's host (X509_check_host, OpenSSL 1.0.2 and later). The calls are
-    looked up in the libraries the openssl unit loaded. *)
+    looked up in the libraries the openssl unit loaded.
+  - macOS (delivery 34): NOT YET - every call raises ELinkSite at once.
+    Free Pascal's openssl unit loads plain libcrypto.dylib first, which on
+    macOS is the system's stub that ABORTS the program loading it; the
+    Mac's own HTTPS is the next step. Books are served and readers pair by
+    their code without the site. *)
 unit uLinkSite;
 
 {$mode objfpc}{$H+}
@@ -579,6 +584,11 @@ var
 begin
   Result := '';
   AStatus := 0;
+  {$ifdef darwin}
+  // before anything of OpenSSL is touched (see the head of this unit)
+  raise ELinkSite.Create(0, 'the link site is not reached from macOS yet (its HTTPS is the next step) - ' +
+    'books are served, and readers pair by their code, without it');
+  {$endif}
   if not SplitSite(ASite, Secure, Host, Port, Base) then
     raise ELinkSite.Create(0, 'the link site''s address is not one: ' + ASite);
   Gate := TSiteGate.Create;

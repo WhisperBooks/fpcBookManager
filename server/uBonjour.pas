@@ -22,10 +22,31 @@
   computer: an Avahi file for this server left in /etc/avahi/services) is
   tried again every BONJOUR_RETRY_MS - never under another name.
 
-  macOS: nothing here yet. *)
+  macOS (delivery 34): its own DNS-SD, DNSServiceRegister in libSystem
+  (mDNSResponder; looked up at run time). The same name, TXT record,
+  thread, retry and words as on Linux, but the name is never renamed by
+  the system (kDNSServiceFlagsNoAutoRename): another BookManager of the
+  same name - the Delphi one on the same Mac, say - is said in the log.
+  The same code runs on Linux against Avahi's DNS-SD compatibility library
+  (libdns_sd.so.1) when built with -dDNSSD_TEST: that is how it was tried.
+
+  Linux and macOS share TAdvertWorker: the first outcome handed to the
+  constructor, later ones logged, the name cleaned to UTF-8 and cut to one
+  DNS label. *)
 unit uBonjour;
 
 {$mode objfpc}{$H+}
+
+// a thread of this unit advertises (Linux: Avahi; macOS, or -dDNSSD_TEST
+// on Linux: DNS-SD)
+{$if defined(darwin) or (defined(linux) and defined(DNSSD_TEST))}
+  {$define ADVERT_DNSSD}
+{$elseif defined(linux)}
+  {$define ADVERT_AVAHI}
+{$endif}
+{$if defined(ADVERT_DNSSD) or defined(ADVERT_AVAHI)}
+  {$define ADVERT_THREAD}
+{$endif}
 
 interface
 
@@ -40,8 +61,12 @@ const
   { How long Windows or Avahi is waited for at a registration and at its
     end (ms). }
   BONJOUR_WAIT_MS = 2000;
-  { Linux: a name that was taken is tried again after this long (ms). }
+  { Linux and macOS: a name that was taken is tried again after this long
+    (ms). }
   BONJOUR_RETRY_MS = 30000;
+  { Linux and macOS: the daemon that was not there is asked again after
+    this long (ms) - Avahi tells by itself; mDNSResponder does not. }
+  BONJOUR_DAEMON_RETRY_MS = 5000;
 
 type
   { The server on the network as a Bonjour service, while it lives. }
@@ -61,21 +86,22 @@ type
     { DnsServiceRegister took it. }
     FRegistered: Boolean;
     {$endif}
-    {$ifdef linux}
-    { The thread that speaks to avahi-daemon (a TAvahiWorker; nil = none). }
+    {$ifdef ADVERT_THREAD}
+    { The thread that speaks to avahi-daemon or mDNSResponder (a
+      TAdvertWorker; nil = none). }
     FWorker: TObject;
     {$endif}
   public
-    { Advertises at once and waits up to BONJOUR_WAIT_MS for Windows' or
-      Avahi's answer. AName is the server's name (UTF-8), APort its HTTP port,
+    { Advertises at once and waits up to BONJOUR_WAIT_MS for the system's
+      answer. AName is the server's name (UTF-8), APort its HTTP port,
       AKeys / AValues the TXT record. }
     constructor Create(const AName: string; APort: Integer; const AKeys, AValues: array of string);
-    { Deregisters (waits up to BONJOUR_WAIT_MS for Windows; on Linux
-      until the thread has said goodbye through avahi-daemon). }
+    { Deregisters (waits up to BONJOUR_WAIT_MS for Windows; on Linux and
+      macOS until the thread has said goodbye through the daemon). }
     destructor Destroy; override;
     { What happened: on the network as what, or why not (at the end of the
-      constructor; on Linux what happens after it is logged by the
-      thread, "bonjour: ..."). }
+      constructor; on Linux and macOS what happens after it is logged by
+      the thread, "bonjour: ..."). }
     property State: string read FState;
     { The name it was made with. }
     property Name: string read FName;
@@ -87,13 +113,13 @@ implementation
 uses
   Windows;
 {$endif}
-{$ifdef linux}
+{$ifdef ADVERT_THREAD}
 uses
-  ctypes, dynlibs, uLog;
+  ctypes, dynlibs, BaseUnix, uLog;
 {$endif}
 
-// "Parameter not used" (5024) off: off Windows and Linux the constructor
-// reads none of its parameters. BELOW the last uses clause (zip 06).
+// "Parameter not used" (5024) off: where nothing advertises the
+// constructor reads none of its parameters. BELOW the last uses clause (zip 06).
 {$warn 5024 off}
 
 {$ifdef windows}
@@ -246,7 +272,228 @@ begin
 end;
 {$endif}
 
-{$ifdef linux}
+{$ifdef ADVERT_THREAD}
+const
+  { The bytes of one DNS label at most. }
+  DNS_LABEL_MOST = 63;
+
+type
+  { A thread that keeps the service on the network through the system's
+    daemon (Linux: avahi-daemon; macOS: mDNSResponder): what is shared -
+    the first outcome handed to the constructor, later ones logged, a name
+    that was taken tried again. Every call into the daemon's library is on
+    this thread. }
+  TAdvertWorker = class(TThread)
+  protected
+    { The instance name (UTF-8, no dots, 63 bytes at most). }
+    FInstance: string;
+    { The port. }
+    FPort: Word;
+    { The TXT record, "key=value" each. }
+    FTxt: array of string;
+    { The constructor's waiter: set at the first outcome. }
+    FReady: PRTLEvent;
+    { 0 = the constructor waits for the first outcome; 2 = the thread gave
+      it (FFirst); 1 = the constructor stopped waiting. From 1 or 2 on,
+      outcomes are logged by the thread. }
+    FSettled: LongInt;
+    { The first outcome, for the constructor (written before FReady). }
+    FFirst: string;
+    { The last outcome logged (the same one is not logged again). }
+    FLast: string;
+    { The name was taken: tried again at FRetryAt (GetTickCount64). }
+    FTaken: Boolean;
+    { When a taken name (or a lost daemon) is tried again. }
+    FRetryAt: QWord;
+    { The first outcome, or a later one logged. }
+    procedure Say(const AText: string);
+    { Who keeps the service: "avahi-daemon", "mDNSResponder". }
+    function Keeper: string; virtual; abstract;
+    { Who probably has the name when it is taken (the end of the log line). }
+    function TakenBy: string; virtual; abstract;
+    { "on the network as ..." in words (AName: the name the daemon gave;
+      '' = FInstance). }
+    function Where(const AName: string = ''): string;
+    { The name is taken: said, and tried again later (the caller takes its
+      registration off first). }
+    procedure Taken;
+  public
+    { Made suspended; AInstance the instance name, APort the port, ATxt
+      the TXT record. }
+    constructor Create(const AInstance: string; APort: Word; const ATxt: array of string); virtual;
+    { Frees the waiter (after WaitFor). }
+    destructor Destroy; override;
+    { Waits up to AMilliseconds for the first outcome: it, or '' when none
+      came in time (then the thread logs it when it comes). }
+    function FirstOutcome(AMilliseconds: Integer): string;
+    { Ends the thread's wait at once (any thread; after Terminate). }
+    procedure Wake; virtual;
+  end;
+
+  { The worker of this system. }
+  TAdvertWorkerClass = class of TAdvertWorker;
+
+{ AText cut to AMost bytes at a character, not inside one (UTF-8). }
+function CutUtf8(const AText: string; AMost: Integer): string;
+var
+  N: Integer;
+begin
+  if Length(AText) <= AMost then
+    Exit(AText);
+  N := AMost;
+  // a continuation byte is 10xxxxxx: step back to the character's start
+  while (N > 0) and ((Ord(AText[N + 1]) and $C0) = $80) do
+    Dec(N);
+  Result := Copy(AText, 1, N);
+end;
+
+{ AText as valid UTF-8: every byte that is not part of a well-formed
+  character (overlong, a surrogate, past U+10FFFF, cut short) becomes '?',
+  a control character a blank. libdbus ABORTS THE PROCESS on a string that
+  is not UTF-8 (seen: a name typed in a shell without a UTF-8 locale). }
+function CleanUtf8(const AText: string): string;
+var
+  I, J, N, Len: Integer;
+  B: Byte;
+  C: LongWord;
+  Good: Boolean;
+begin
+  Result := '';
+  Len := Length(AText);
+  I := 1;
+  while I <= Len do
+  begin
+    B := Ord(AText[I]);
+    if B < $80 then
+    begin
+      if B < $20 then
+        Result := Result + ' '
+      else
+        Result := Result + AText[I];
+      Inc(I);
+      Continue;
+    end;
+    // the lead byte: how many follow, and the bits it gives
+    if (B >= $C2) and (B <= $DF) then
+    begin
+      N := 1;
+      C := B and $1F;
+    end
+    else if (B >= $E0) and (B <= $EF) then
+    begin
+      N := 2;
+      C := B and $0F;
+    end
+    else if (B >= $F0) and (B <= $F4) then
+    begin
+      N := 3;
+      C := B and $07;
+    end
+    else
+      N := 0;
+    Good := (N > 0) and (I + N <= Len);
+    J := 1;
+    while Good and (J <= N) do
+    begin
+      if (Ord(AText[I + J]) and $C0) <> $80 then
+        Good := False
+      else
+        C := (C shl 6) or (Ord(AText[I + J]) and $3F);
+      Inc(J);
+    end;
+    // no overlong form, no surrogate, nothing past U+10FFFF
+    if Good then
+      Good := not (((N = 2) and (C < $800)) or ((N = 3) and (C < $10000)) or
+        ((C >= $D800) and (C <= $DFFF)) or (C > $10FFFF));
+    if Good then
+    begin
+      Result := Result + Copy(AText, I, N + 1);
+      Inc(I, N + 1);
+    end
+    else
+    begin
+      Result := Result + '?';
+      Inc(I);
+    end;
+  end;
+end;
+
+constructor TAdvertWorker.Create(const AInstance: string; APort: Word; const ATxt: array of string);
+var
+  I: Integer;
+begin
+  inherited Create(True);
+  FreeOnTerminate := False;
+  FInstance := AInstance;
+  FPort := APort;
+  FTxt := nil;
+  SetLength(FTxt, Length(ATxt));
+  for I := 0 to High(ATxt) do
+    FTxt[I] := ATxt[I];
+  FReady := RTLEventCreate;
+end;
+
+destructor TAdvertWorker.Destroy;
+begin
+  RTLEventDestroy(FReady);
+  inherited Destroy;
+end;
+
+procedure TAdvertWorker.Wake;
+begin
+  // nothing: the thread looks at Terminated within half a second
+end;
+
+function TAdvertWorker.FirstOutcome(AMilliseconds: Integer): string;
+begin
+  RTLEventWaitFor(FReady, AMilliseconds);
+  // 2: the thread has said it (FFirst written before); 0 -> 1: nothing
+  // came in time, and the thread logs what comes
+  if InterlockedCompareExchange(FSettled, 1, 0) = 2 then
+    Result := FFirst
+  else
+    Result := '';
+end;
+
+procedure TAdvertWorker.Say(const AText: string);
+begin
+  if AText = FLast then
+    Exit;
+  FLast := AText;
+  if FSettled = 0 then
+  begin
+    FFirst := AText;
+    // 0 -> 2: the constructor takes FFirst; it may have stopped waiting a
+    // moment ago (0 -> 1), and then the line is logged here
+    if InterlockedCompareExchange(FSettled, 2, 0) = 0 then
+    begin
+      RTLEventSetEvent(FReady);
+      Exit;
+    end;
+  end;
+  Log('bonjour: %s', [AText]);
+end;
+
+function TAdvertWorker.Where(const AName: string): string;
+var
+  Shown: string;
+begin
+  Shown := AName;
+  if Shown = '' then
+    Shown := FInstance;
+  Result := Format('"%s.%s.%s" on port %d (by %s)', [Shown, BONJOUR_TYPE, BONJOUR_DOMAIN, FPort, Keeper]);
+end;
+
+procedure TAdvertWorker.Taken;
+begin
+  FTaken := True;
+  FRetryAt := GetTickCount64 + BONJOUR_RETRY_MS;
+  Say(Format('not advertised: the name "%s" is taken - %s (the server tries again every %d s, and does not ' +
+    'take another name)', [FInstance, TakenBy, BONJOUR_RETRY_MS div 1000]));
+end;
+{$endif}
+
+{$ifdef ADVERT_AVAHI}
 type
   { AvahiClientState / AvahiEntryGroupState / AvahiIfIndex ...: C enums. }
   TAvahiInt = cint;
@@ -289,14 +536,8 @@ type
   { The thread that speaks to avahi-daemon: the poll, the client and the
     entry group are its own; only Terminate and the poll's wakeup come
     from outside. }
-  TAvahiWorker = class(TThread)
+  TAvahiWorker = class(TAdvertWorker)
   private
-    { The instance name (UTF-8, no dots, 63 bytes at most). }
-    FInstance: string;
-    { The port. }
-    FPort: Word;
-    { The TXT record, "key=value" each. }
-    FTxt: array of string;
     { Avahi's simple poll (made in the constructor, freed in the
       destructor: the wakeup may come at any time before). }
     FPoll: Pointer;
@@ -304,56 +545,38 @@ type
     FClient: Pointer;
     { The entry group of the service (nil = none yet). }
     FGroup: Pointer;
-    { The constructor's waiter: set at the first outcome. }
-    FReady: PRTLEvent;
-    { 0 = the constructor waits for the first outcome; 2 = the thread gave
-      it (FFirst); 1 = the constructor stopped waiting. From 1 or 2 on,
-      outcomes are logged by the thread. }
-    FSettled: LongInt;
     { The daemon was lost (CONNECTING or FAILURE): the group of before is
       no good when it is back. }
     FLost: Boolean;
     { The client failed (avahi-daemon stopped or started again): the
       thread makes a new one - not inside the client's own callback. }
     FRenew: Boolean;
-    { The first outcome, for the constructor (written before FReady). }
-    FFirst: string;
-    { The last outcome logged (the same one is not logged again). }
-    FLast: string;
-    { The name was taken: tried again at FRetryAt (GetTickCount64). }
-    FTaken: Boolean;
-    { When a taken name is tried again. }
-    FRetryAt: QWord;
-    { The first outcome, or a later one logged. }
-    procedure Say(const AText: string);
-    { "on the network as ..." in words. }
-    function Where: string;
     { A client made (its callback comes inside); False when Avahi made
       none (said). }
     function NewClient: Boolean;
     { The service put into the entry group and committed. }
     procedure AddService;
-    { The name is taken: said, and tried again later. }
-    procedure Taken;
-    { avahi-daemon's word on the client (the callback's). }
-    procedure ClientState(AClient: Pointer; AState: TAvahiInt);
-    { avahi-daemon's word on the service (the callback's). }
-    procedure GroupState(AGroup: Pointer; AState: TAvahiInt);
+    { The name is taken: the group emptied, said, tried again later. }
+    procedure TakenHere;
   protected
+    { "avahi-daemon". }
+    function Keeper: string; override;
+    { An Avahi file left in /etc/avahi/services, most likely. }
+    function TakenBy: string; override;
     { The client made, the poll turned until Terminate, the service taken
       off the network. }
     procedure Execute; override;
   public
-    { Made suspended; AInstance the instance name, APort the port, ATxt
-      the TXT record. }
-    constructor Create(const AInstance: string; APort: Word; const ATxt: array of string);
-    { Frees the poll and the waiter (after WaitFor). }
+    { As TAdvertWorker's, and Avahi's poll. }
+    constructor Create(const AInstance: string; APort: Word; const ATxt: array of string); override;
+    { Frees the poll (after WaitFor). }
     destructor Destroy; override;
-    { Waits up to AMilliseconds for the first outcome: it, or '' when none
-      came in time (then the thread logs it when it comes). }
-    function FirstOutcome(AMilliseconds: Integer): string;
-    { Ends the poll's wait at once (any thread). }
-    procedure Wake;
+    { avahi-daemon's word on the client (the callback's). }
+    procedure ClientState(AClient: Pointer; AState: TAvahiInt);
+    { avahi-daemon's word on the service (the callback's). }
+    procedure GroupState(AGroup: Pointer; AState: TAvahiInt);
+    { Ends the poll's wait at once. }
+    procedure Wake; override;
   end;
 
 const
@@ -383,9 +606,6 @@ const
   AVAHI_UNSPEC = -1;
   { avahi's "name collision" error. }
   AVAHI_ERR_COLLISION = -8;
-  { The bytes of one DNS label at most. }
-  DNS_LABEL_MOST = 63;
-
 var
   { libavahi-common (NilHandle = not loaded yet, or not there). }
   GAvahiCommon: TLibHandle = NilHandle;
@@ -482,89 +702,17 @@ begin
     Result := Format('%s (%d)', [string(P), ACode]);
 end;
 
-{ AText cut to AMost bytes at a character, not inside one (UTF-8). }
-function CutUtf8(const AText: string; AMost: Integer): string;
-var
-  N: Integer;
+{ The library and its functions: True when all are there. }
+function LoadAdvert: Boolean;
 begin
-  if Length(AText) <= AMost then
-    Exit(AText);
-  N := AMost;
-  // a continuation byte is 10xxxxxx: step back to the character's start
-  while (N > 0) and ((Ord(AText[N + 1]) and $C0) = $80) do
-    Dec(N);
-  Result := Copy(AText, 1, N);
+  Result := LoadAvahi;
 end;
 
-{ AText as valid UTF-8: every byte that is not part of a well-formed
-  character (overlong, a surrogate, past U+10FFFF, cut short) becomes '?',
-  a control character a blank. libdbus ABORTS THE PROCESS on a string that
-  is not UTF-8 (seen: a name typed in a shell without a UTF-8 locale). }
-function CleanUtf8(const AText: string): string;
-var
-  I, J, N, Len: Integer;
-  B: Byte;
-  C: LongWord;
-  Good: Boolean;
+{ Why there is no advert here, when LoadAdvert said no. }
+function NoAdvertWhy: string;
 begin
-  Result := '';
-  Len := Length(AText);
-  I := 1;
-  while I <= Len do
-  begin
-    B := Ord(AText[I]);
-    if B < $80 then
-    begin
-      if B < $20 then
-        Result := Result + ' '
-      else
-        Result := Result + AText[I];
-      Inc(I);
-      Continue;
-    end;
-    // the lead byte: how many follow, and the bits it gives
-    if (B >= $C2) and (B <= $DF) then
-    begin
-      N := 1;
-      C := B and $1F;
-    end
-    else if (B >= $E0) and (B <= $EF) then
-    begin
-      N := 2;
-      C := B and $0F;
-    end
-    else if (B >= $F0) and (B <= $F4) then
-    begin
-      N := 3;
-      C := B and $07;
-    end
-    else
-      N := 0;
-    Good := (N > 0) and (I + N <= Len);
-    J := 1;
-    while Good and (J <= N) do
-    begin
-      if (Ord(AText[I + J]) and $C0) <> $80 then
-        Good := False
-      else
-        C := (C shl 6) or (Ord(AText[I + J]) and $3F);
-      Inc(J);
-    end;
-    // no overlong form, no surrogate, nothing past U+10FFFF
-    if Good then
-      Good := not (((N = 2) and (C < $800)) or ((N = 3) and (C < $10000)) or
-        ((C >= $D800) and (C <= $DFFF)) or (C > $10FFFF));
-    if Good then
-    begin
-      Result := Result + Copy(AText, I, N + 1);
-      Inc(I, N + 1);
-    end
-    else
-    begin
-      Result := Result + '?';
-      Inc(I);
-    end;
-  end;
+  Result := 'not advertised: Avahi''s client library is not here (' + AVAHI_CLIENT_LIB + ' - `sudo apt ' +
+    'install avahi-daemon libavahi-client3`), or bookmanagerd --avahi prints a service file for avahi-daemon';
 end;
 
 { The client's callback: on the worker's thread (inside avahi_client_new
@@ -590,18 +738,8 @@ begin
 end;
 
 constructor TAvahiWorker.Create(const AInstance: string; APort: Word; const ATxt: array of string);
-var
-  I: Integer;
 begin
-  inherited Create(True);
-  FreeOnTerminate := False;
-  FInstance := AInstance;
-  FPort := APort;
-  FTxt := nil;
-  SetLength(FTxt, Length(ATxt));
-  for I := 0 to High(ATxt) do
-    FTxt[I] := ATxt[I];
-  FReady := RTLEventCreate;
+  inherited Create(AInstance, APort, ATxt);
   FPoll := avahi_simple_poll_new();
 end;
 
@@ -609,7 +747,6 @@ destructor TAvahiWorker.Destroy;
 begin
   if FPoll <> nil then
     avahi_simple_poll_free(FPoll);
-  RTLEventDestroy(FReady);
   inherited Destroy;
 end;
 
@@ -619,39 +756,22 @@ begin
     avahi_simple_poll_wakeup(FPoll);
 end;
 
-function TAvahiWorker.FirstOutcome(AMilliseconds: Integer): string;
+function TAvahiWorker.Keeper: string;
 begin
-  RTLEventWaitFor(FReady, AMilliseconds);
-  // 2: the thread has said it (FFirst written before); 0 -> 1: nothing
-  // came in time, and the thread logs what comes
-  if InterlockedCompareExchange(FSettled, 1, 0) = 2 then
-    Result := FFirst
-  else
-    Result := '';
+  Result := 'avahi-daemon';
 end;
 
-procedure TAvahiWorker.Say(const AText: string);
+function TAvahiWorker.TakenBy: string;
 begin
-  if AText = FLast then
-    Exit;
-  FLast := AText;
-  if FSettled = 0 then
-  begin
-    FFirst := AText;
-    // 0 -> 2: the constructor takes FFirst; it may have stopped waiting a
-    // moment ago (0 -> 1), and then the line is logged here
-    if InterlockedCompareExchange(FSettled, 2, 0) = 0 then
-    begin
-      RTLEventSetEvent(FReady);
-      Exit;
-    end;
-  end;
-  Log('bonjour: %s', [AText]);
+  Result := 'on this computer most likely by an Avahi file for this server in /etc/avahi/services, which is ' +
+    'no longer needed: delete it';
 end;
 
-function TAvahiWorker.Where: string;
+procedure TAvahiWorker.TakenHere;
 begin
-  Result := Format('"%s.%s.%s" on port %d (by avahi-daemon)', [FInstance, BONJOUR_TYPE, BONJOUR_DOMAIN, FPort]);
+  if FGroup <> nil then
+    avahi_entry_group_reset(FGroup);
+  Taken;
 end;
 
 procedure TAvahiWorker.AddService;
@@ -689,7 +809,7 @@ begin
     avahi_string_list_free(List);
   if R = AVAHI_ERR_COLLISION then
   begin
-    Taken;
+    TakenHere;
     Exit;
   end;
   if R < 0 then
@@ -701,17 +821,6 @@ begin
   if R < 0 then
     Say('not advertised: Avahi did not commit ' + Where + ' - ' + AvahiError(R));
   // ESTABLISHED comes by the group's callback (after Avahi's probes)
-end;
-
-procedure TAvahiWorker.Taken;
-begin
-  if FGroup <> nil then
-    avahi_entry_group_reset(FGroup);
-  FTaken := True;
-  FRetryAt := GetTickCount64 + BONJOUR_RETRY_MS;
-  Say(Format('not advertised: the name "%s" is taken - on this computer most likely by an Avahi file for ' +
-    'this server in /etc/avahi/services, which is no longer needed: delete it (the server tries again ' +
-    'every %d s, and does not take another name)', [FInstance, BONJOUR_RETRY_MS div 1000]));
 end;
 
 procedure TAvahiWorker.ClientState(AClient: Pointer; AState: TAvahiInt);
@@ -763,7 +872,7 @@ begin
         Say('on the network as ' + Where);
       end;
     AVAHI_ENTRY_GROUP_COLLISION:
-      Taken;
+      TakenHere;
     AVAHI_ENTRY_GROUP_FAILURE:
       Say('not advertised: Avahi failed - ' + AvahiError(avahi_client_errno(avahi_entry_group_get_client(AGroup))));
   end;
@@ -831,6 +940,291 @@ begin
 end;
 {$endif}
 
+{$ifdef ADVERT_DNSSD}
+type
+  { DNSServiceRegisterReply. }
+  TDnsSdReply = procedure(ARef: Pointer; AFlags: cuint32; AError: cint32; AName, AType, ADomain: PChar;
+    AContext: Pointer); cdecl;
+  { DNSServiceRegister. }
+  TDnsSdRegister = function(out ARef: Pointer; AFlags, AInterface: cuint32; AName, AType, ADomain, AHost: PChar;
+    APort, ATxtLen: cuint16; ATxt: Pointer; AReply: TDnsSdReply; AContext: Pointer): cint32; cdecl;
+  { DNSServiceRefSockFD. }
+  TDnsSdSockFd = function(ARef: Pointer): cint; cdecl;
+  { DNSServiceProcessResult. }
+  TDnsSdProcess = function(ARef: Pointer): cint32; cdecl;
+  { DNSServiceRefDeallocate. }
+  TDnsSdDeallocate = procedure(ARef: Pointer); cdecl;
+
+  { The thread that speaks to mDNSResponder: the registration is its own;
+    the socket of it is waited on half a second at a time. }
+  TDnsSdWorker = class(TAdvertWorker)
+  private
+    { The registration (nil = none). }
+    FRef: Pointer;
+    { The TXT record as DNS-SD takes it: each entry a length byte and the
+      bytes. }
+    FRecord: string;
+    { The reply said the registration is no good: taken off after
+      DNSServiceProcessResult has come back (not inside the reply). }
+    FDrop: Boolean;
+    { Registers; FRef set, or said why not and FRetryAt set. }
+    procedure Register;
+    { The registration taken off (a goodbye on the network). }
+    procedure Release;
+  protected
+    { "mDNSResponder". }
+    function Keeper: string; override;
+    { Another BookManager, the Delphi one on this Mac first of all. }
+    function TakenBy: string; override;
+    { Registered, the socket waited on until Terminate, taken off. }
+    procedure Execute; override;
+  public
+    { As TAdvertWorker's, and the TXT record made. }
+    constructor Create(const AInstance: string; APort: Word; const ATxt: array of string); override;
+    { mDNSResponder's word on the registration (the reply's). }
+    procedure Reply(AError: cint32; AName: PChar);
+  end;
+
+const
+  { The library DNS-SD is in: macOS's libSystem (mDNSResponder's client);
+    on Linux the test's, Avahi's compatibility library. }
+  {$ifdef darwin}
+  DNSSD_LIB = '/usr/lib/libSystem.B.dylib';
+  {$else}
+  DNSSD_LIB = 'libdns_sd.so.1';
+  {$endif}
+  { kDNSServiceFlagsNoAutoRename: a name that is taken is said, not
+    changed to "<name> (2)". Avahi's compatibility library takes no flag
+    at all (kDNSServiceErr_Unsupported, seen): the test build asks none,
+    and there a taken name is renamed by Avahi - not tried. }
+  {$ifdef darwin}
+  DNSSD_FLAGS = $8;
+  {$else}
+  DNSSD_FLAGS = 0;
+  {$endif}
+  { kDNSServiceErr_NameConflict. }
+  DNSSD_ERR_NAME_CONFLICT = -65548;
+  { kDNSServiceErr_ServiceNotRunning (mDNSResponder is not there). }
+  DNSSD_ERR_NOT_RUNNING = -65563;
+  { kDNSServiceErr_DefunctConnection (mDNSResponder went away). }
+  DNSSD_ERR_DEFUNCT = -65569;
+  { kDNSServiceErr_Unsupported. }
+  DNSSD_ERR_UNSUPPORTED = -65544;
+  { How long the socket is waited on at a time (microseconds). }
+  DNSSD_WAIT_US = 500000;
+
+var
+  { The library (NilHandle = not loaded yet, or not there). }
+  GDnsSd: TLibHandle = NilHandle;
+  { It was looked for. }
+  GDnsSdTried: Boolean = False;
+  { The functions (nil = not there). }
+  DNSServiceRegister: TDnsSdRegister = nil;
+  { See TDnsSdSockFd. }
+  DNSServiceRefSockFD: TDnsSdSockFd = nil;
+  { See TDnsSdProcess. }
+  DNSServiceProcessResult: TDnsSdProcess = nil;
+  { See TDnsSdDeallocate. }
+  DNSServiceRefDeallocate: TDnsSdDeallocate = nil;
+
+{ The library and its four functions: True when all are there (looked
+  for once; the main thread only - the constructor). }
+function LoadAdvert: Boolean;
+begin
+  if not GDnsSdTried then
+  begin
+    GDnsSdTried := True;
+    GDnsSd := LoadLibrary(DNSSD_LIB);
+    if GDnsSd <> NilHandle then
+    begin
+      Pointer(DNSServiceRegister) := GetProcedureAddress(GDnsSd, 'DNSServiceRegister');
+      Pointer(DNSServiceRefSockFD) := GetProcedureAddress(GDnsSd, 'DNSServiceRefSockFD');
+      Pointer(DNSServiceProcessResult) := GetProcedureAddress(GDnsSd, 'DNSServiceProcessResult');
+      Pointer(DNSServiceRefDeallocate) := GetProcedureAddress(GDnsSd, 'DNSServiceRefDeallocate');
+    end;
+  end;
+  Result := Assigned(DNSServiceRegister) and Assigned(DNSServiceRefSockFD) and
+    Assigned(DNSServiceProcessResult) and Assigned(DNSServiceRefDeallocate);
+end;
+
+{ Why there is no advert here, when LoadAdvert said no. }
+function NoAdvertWhy: string;
+begin
+  Result := 'not advertised: this system''s DNS-SD (' + DNSSD_LIB + ') is not here';
+end;
+
+{ DNS-SD's words for an error code. }
+function DnsSdError(ACode: cint32): string;
+begin
+  case ACode of
+    DNSSD_ERR_NAME_CONFLICT:
+      Result := 'NameConflict';
+    DNSSD_ERR_NOT_RUNNING:
+      Result := 'ServiceNotRunning - mDNSResponder is not there';
+    DNSSD_ERR_DEFUNCT:
+      Result := 'DefunctConnection - mDNSResponder went away';
+    DNSSD_ERR_UNSUPPORTED:
+      Result := 'Unsupported';
+  else
+    Result := 'error';
+  end;
+  Result := Format('%s (%d)', [Result, ACode]);
+end;
+
+{ The registration's reply: on the worker's thread, inside
+  DNSServiceProcessResult. }
+procedure RegisterReply(ARef: Pointer; AFlags: cuint32; AError: cint32; AName, AType, ADomain: PChar;
+  AContext: Pointer); cdecl;
+begin
+  try
+    TDnsSdWorker(AContext).Reply(AError, AName);
+  except
+    // nothing may go back into C
+  end;
+end;
+
+constructor TDnsSdWorker.Create(const AInstance: string; APort: Word; const ATxt: array of string);
+var
+  I: Integer;
+  Entry: string;
+begin
+  inherited Create(AInstance, APort, ATxt);
+  FRecord := '';
+  for I := 0 to High(FTxt) do
+  begin
+    // one entry is 255 bytes at most (a length byte before it)
+    Entry := CutUtf8(FTxt[I], 255);
+    FRecord := FRecord + Chr(Length(Entry)) + Entry;
+  end;
+end;
+
+function TDnsSdWorker.Keeper: string;
+begin
+  {$ifdef darwin}
+  Result := 'mDNSResponder';
+  {$else}
+  Result := 'DNS-SD (test build)';
+  {$endif}
+end;
+
+function TDnsSdWorker.TakenBy: string;
+begin
+  Result := 'by another BookManager on the network, or on this Mac (the Delphi BookManager is "BookManager on ' +
+    '<this Mac>" too): give this one a name of its own, bookmanagerd --name NAME';
+end;
+
+procedure TDnsSdWorker.Register;
+var
+  Ref: Pointer;
+  E: cint32;
+begin
+  Ref := nil;
+  FDrop := False;
+  // the port in network order; the system copies the strings and the record
+  E := DNSServiceRegister(Ref, DNSSD_FLAGS, 0, PChar(FInstance), PChar(BONJOUR_TYPE), nil, nil,
+    NtoBE(FPort), Length(FRecord), PChar(FRecord), @RegisterReply, Self);
+  if E = 0 then
+  begin
+    FRef := Ref;
+    // "on the network" comes by the reply
+    Exit;
+  end;
+  FRef := nil;
+  if E = DNSSD_ERR_NOT_RUNNING then
+  begin
+    FRetryAt := GetTickCount64 + BONJOUR_DAEMON_RETRY_MS;
+    Say('waiting for mDNSResponder (not running) - advertised as soon as it is');
+  end
+  else
+  begin
+    // asked again soon whatever it was: a daemon that is not there may
+    // answer "Unknown" (-65537 - Avahi's compatibility library, seen); the
+    // same words are not logged twice
+    FRetryAt := GetTickCount64 + BONJOUR_DAEMON_RETRY_MS;
+    Say('not advertised: DNSServiceRegister refused ' + Where + ' - ' + DnsSdError(E) + ' - tried again');
+  end;
+end;
+
+procedure TDnsSdWorker.Release;
+begin
+  if FRef <> nil then
+    DNSServiceRefDeallocate(FRef);
+  FRef := nil;
+end;
+
+procedure TDnsSdWorker.Reply(AError: cint32; AName: PChar);
+begin
+  if AError = 0 then
+  begin
+    FTaken := False;
+    if AName <> nil then
+      Say('on the network as ' + Where(string(AName)))
+    else
+      Say('on the network as ' + Where);
+    Exit;
+  end;
+  FDrop := True;
+  if AError = DNSSD_ERR_NAME_CONFLICT then
+    Taken
+  else
+  begin
+    FRetryAt := GetTickCount64 + BONJOUR_DAEMON_RETRY_MS;
+    Say('not advertised: mDNSResponder - ' + DnsSdError(AError) + ' - tried again');
+  end;
+end;
+
+procedure TDnsSdWorker.Execute;
+var
+  Fd: cint;
+  Ready: TFDSet;
+  Wait: TTimeVal;
+  E: cint32;
+begin
+  Register;
+  while not Terminated do
+  begin
+    if FRef = nil then
+    begin
+      // not registered: again when it is time
+      if GetTickCount64 >= FRetryAt then
+        Register
+      else
+        Sleep(200);
+      Continue;
+    end;
+    Fd := DNSServiceRefSockFD(FRef);
+    if Fd < 0 then
+    begin
+      Release;
+      FRetryAt := GetTickCount64 + BONJOUR_DAEMON_RETRY_MS;
+      Continue;
+    end;
+    fpFD_ZERO(Ready);
+    fpFD_SET(Fd, Ready);
+    Wait.tv_sec := 0;
+    Wait.tv_usec := DNSSD_WAIT_US;
+    if fpSelect(Fd + 1, @Ready, nil, nil, @Wait) > 0 then
+    begin
+      E := DNSServiceProcessResult(FRef);
+      if E <> 0 then
+      begin
+        // mDNSResponder went away (or was started again): a new
+        // registration, which waits for it
+        Release;
+        FRetryAt := GetTickCount64 + BONJOUR_DAEMON_RETRY_MS;
+        Say('not advertised: lost mDNSResponder - ' + DnsSdError(E) + ' - advertised again when it is back');
+        Continue;
+      end;
+    end;
+    if FDrop then
+      Release;
+  end;
+  // the goodbye
+  Release;
+end;
+{$endif}
+
+
 constructor TBonjourAdvert.Create(const AName: string; APort: Integer; const AKeys, AValues: array of string);
 {$ifdef windows}
 var
@@ -842,11 +1236,11 @@ var
   S: PAdvertSignal;
   R: DWORD;
 {$endif}
-{$ifdef linux}
+{$ifdef ADVERT_THREAD}
 var
   Instance, First: string;
   Txt: array of string;
-  W: TAvahiWorker;
+  W: TAdvertWorker;
   I: Integer;
 {$endif}
 begin
@@ -926,11 +1320,10 @@ begin
   else
     FState := Format('not advertised: Windows refused %s (error %d)', [FState, S^.Status]);
   {$endif}
-  {$ifdef linux}
-  if not LoadAvahi then
+  {$ifdef ADVERT_THREAD}
+  if not LoadAdvert then
   begin
-    FState := 'not advertised: Avahi''s client library is not here (' + AVAHI_CLIENT_LIB + ' - `sudo apt ' +
-      'install avahi-daemon libavahi-client3`), or bookmanagerd --avahi prints a service file for avahi-daemon';
+    FState := NoAdvertWhy;
     Exit;
   end;
   // a dot ends a DNS label; one label is 63 bytes at most; libdbus aborts
@@ -943,18 +1336,21 @@ begin
       Txt[I] := CleanUtf8(AKeys[I] + '=' + AValues[I])
     else
       Txt[I] := CleanUtf8(AKeys[I] + '=');
+  {$ifdef ADVERT_AVAHI}
   W := TAvahiWorker.Create(Instance, APort, Txt);
+  {$else}
+  W := TDnsSdWorker.Create(Instance, APort, Txt);
+  {$endif}
   FWorker := W;
   W.Start;
   First := W.FirstOutcome(BONJOUR_WAIT_MS);
   if First <> '' then
     FState := First
   else
-    FState := Format('asked for as "%s.%s.%s" on port %d - avahi-daemon has not answered yet (what it says ' +
-      'is logged)', [Instance, BONJOUR_TYPE, BONJOUR_DOMAIN, APort]);
+    FState := 'asked for as ' + W.Where + ' - no answer yet (what comes is logged)';
   {$endif}
-  {$if not defined(windows) and not defined(linux)}
-  FState := 'not advertised: only Windows and Linux are advertised from here so far';
+  {$if not defined(windows) and not defined(ADVERT_THREAD)}
+  FState := 'not advertised: only Windows, Linux and macOS are advertised from here so far';
   {$endif}
 end;
 
@@ -1009,12 +1405,12 @@ begin
     end;
   end;
   {$endif}
-  {$ifdef linux}
+  {$ifdef ADVERT_THREAD}
   if FWorker <> nil then
   begin
-    TAvahiWorker(FWorker).Terminate;
-    TAvahiWorker(FWorker).Wake;
-    TAvahiWorker(FWorker).WaitFor;
+    TAdvertWorker(FWorker).Terminate;
+    TAdvertWorker(FWorker).Wake;
+    TAdvertWorker(FWorker).WaitFor;
     FreeAndNil(FWorker);
   end;
   {$endif}
