@@ -1781,4 +1781,23 @@ panel/README.md, CLAUDE.md, common/uVersion.pas (57).
   /sys/class/backlight/*; do cat $b/max_brightness > $b/brightness; done`.
 - STILL NOT SEEN: the HAT (shipping), the desktop window on a Pi.
 
-Last number used: 57
+Delivery 58 (on top of 57): "READERS NEARBY" RENAMED AND MOVED. Files:
+panel/uPanelUi.pas (PANEL_VERSION 0.0.58), panel/README.md, README.md,
+CLAUDE.md, common/uVersion.pas (58).
+- SEEN (the owner, 13:08 - 13:12, the Zero with the HyperPixel): Paired
+  devices = 1, and its detail showed it was the Boox ("Oh, that's nice").
+  Readers nearby = 0 while he has "loads" of readers around: "That's
+  really bad wording then ... Should be "Readers asking to Pair" or
+  something similar"; and "as that's hardly ever going to change it
+  should be at the bottom of the screen not the top".
+- NOW: "Readers asking to pair" - the start's row, the list's title, its
+  empty text ("No reader is asking to pair. ..."), Paired devices' empty
+  text. The row is the start's LAST (after Log); the code row, when there
+  is one, stays first. The list is the same (readers whose link panel is
+  open, paired or not).
+- SEEN HERE (sims, a local server and the fake reader): HAT and
+  HyperPixel start screens, the row at the bottom, selected, count 1; the
+  list titled anew - all fit at 320 x 240.
+- The admin program says nothing of "nearby" (its Devices tab: unchanged).
+
+Last number used: 58

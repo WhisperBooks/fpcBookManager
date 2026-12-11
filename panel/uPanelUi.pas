@@ -21,7 +21,7 @@ uses
 
 const
   { The panel's version: the build of the repository it came with. }
-  PANEL_VERSION = '0.0.57';
+  PANEL_VERSION = '0.0.58';
 
 type
   TPanel = class;
@@ -1143,7 +1143,7 @@ type
 
 function TReadersScreen.Title(APanel: TPanel): string;
 begin
-  Result := 'Readers nearby';
+  Result := 'Readers asking to pair';
 end;
 
 function TReadersScreen.Rows(APanel: TPanel): TRows;
@@ -1169,7 +1169,7 @@ end;
 
 function TReadersScreen.EmptyText(APanel: TPanel): string;
 begin
-  Result := 'No reader is heard. Open a reader''s link panel ("Get books from BookManager") and it appears here.';
+  Result := 'No reader is asking to pair. Open a reader''s link panel ("Get books from BookManager") and it appears here.';
 end;
 
 function TReadersScreen.Hints(APanel: TPanel): THints;
@@ -1353,7 +1353,7 @@ end;
 
 function TPairedScreen.EmptyText(APanel: TPanel): string;
 begin
-  Result := 'Nothing is paired yet. Readers nearby asks a reader to pair.';
+  Result := 'Nothing is paired yet. Readers asking to pair lists the readers that can be.';
 end;
 
 procedure TPairedScreen.Open(APanel: TPanel; AIndex: Integer);
@@ -1666,12 +1666,13 @@ begin
     N := 1;
   end;
   SetLength(Result, N + 6);
-  Result[N] := hkReaders;
-  Result[N + 1] := hkPaired;
-  Result[N + 2] := hkLibrary;
-  Result[N + 3] := hkCodePairing;
-  Result[N + 4] := hkServer;
-  Result[N + 5] := hkLog;
+  Result[N] := hkPaired;
+  Result[N + 1] := hkLibrary;
+  Result[N + 2] := hkCodePairing;
+  Result[N + 3] := hkServer;
+  Result[N + 4] := hkLog;
+  // seldom used (only while a reader's link panel is open): last (the owner, build 58)
+  Result[N + 5] := hkReaders;
 end;
 
 function THomeScreen.Rows(APanel: TPanel): TRows;
@@ -1701,7 +1702,7 @@ begin
             Colour := C_ACCENT
           else
             Colour := C_DIM;
-          AddRow(Result, Row_('Readers nearby', IntToStr(Readers), Colour));
+          AddRow(Result, Row_('Readers asking to pair', IntToStr(Readers), Colour));
         end;
       hkPaired: AddRow(Result, Row_('Paired devices', IntToStr(JCount(S, 'paired')), C_DIM));
       hkLibrary: AddRow(Result, Row_('Library', JNum(S, 'books') + ' books', C_DIM));

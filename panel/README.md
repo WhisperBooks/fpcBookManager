@@ -22,8 +22,6 @@ can:
   pairing by the code): the screen wakes and shows the code, big, with
   the seconds left; the LED blinks blue. Type it on the reader. **Hide**
   keeps it on the start screen; **Refuse** refuses it.
-- **Readers nearby** - the readers whose link panel is open: **Pair**
-  asks one, and the code it shows is typed here digit by digit.
 - **Paired devices** - who is paired, by what, when it last called;
   **End it** (asked first). The panel's own pairing is marked and is not
   ended from here.
@@ -31,6 +29,11 @@ can:
 - **Pairing by the code** - on or off.
 - **Server** - its names, version, address, time up, the link site.
 - **Log** - the server's log, following as it grows.
+- **Readers asking to pair** (last: seldom used) - the readers whose link
+  panel ("Get books from BookManager") is open right now, NOT every
+  reader on the network: **Pair** asks one, and the code it shows is
+  typed here digit by digit. A reader that is paired and reading is not
+  in it; Paired devices has it. (Build 58; it was "Readers nearby".)
 
 It is Free Pascal (delivery 53; the Python panel of 49 - 50 and the C++
 one of 52 are gone), built with the same `fpc` as bookmanagerd and

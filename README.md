@@ -342,7 +342,7 @@ are in `BookManagerAdmin.ini` in the user's configuration folder.
 with Pimoroni's Display HAT Mini - or HyperPixel 4, its four buttons
 drawn at the sides and touched - manages the server: the code a reader
 asks the server for is SHOWN there (the screen wakes, the HAT's LED
-blinks blue), readers nearby are asked to pair and their code typed with
+blinks blue), readers asking to pair (their link panel open) are paired, their code typed with
 the buttons, pairings listed and ended, the library looked through
 again, pairing by the code on or off, the server's state and log. On the
 server's own Pi it needs nothing (the command line's token, proved as
