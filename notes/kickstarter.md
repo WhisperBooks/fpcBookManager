@@ -521,7 +521,54 @@ it.
   rules (Free Pascal only; no Python or C++ for the panel) are for this
   repository, and the firmware would be a repository of its own.
 
-#### 14.7.4 What it would mean for the product
+#### 14.7.4 Its WiFi: the CYW43439 (in Raspberry Pi's RM2 module)
+
+THE RADIO - entry level:
+
+- 2.4 GHz only, 802.11b/g/n: no 5 GHz (the Zero's limit too - 4).
+- One stream (1 x 1), 20 MHz channels. The family is rated up to 96 Mbps
+  of PHY rate, but that top rate is Infineon's 256-QAM ("TurboQAM"),
+  which most routers do not speak; plain 802.11n gives less.
+- One antenna, shared with Bluetooth: Bluetooth off while books are
+  served.
+
+THE REAL LIMIT - the wire between it and the RP2350:
+
+- The chip can do 4-bit SDIO (200 Mbps raw), but Pico-style boards
+  (Pico W, Pico 2 W, Pico Plus 2 W, Presto) wire it as gSPI: HALF-DUPLEX,
+  ONE DATA LINE (both ways in turn, and the chip's interrupt on it too),
+  driven by a PIO state machine.
+- The chip's gSPI clock is at most 50 MHz. The Pico SDK runs it at about
+  37.5 MHz on an RP2350; the RM2 module needs slower - one driver
+  (embassy's cyw43-pio) uses 25 MHz for the RM2 on an RP2350.
+- So about 25 Mbit/s raw at best, before the chip's own commands and the
+  packets' overhead - and the RP2350 runs the network stack (lwIP)
+  itself. The Pico W's measured ~10 Mbps (14.4) fits: EXPECT ABOUT 1 - 2
+  MB/s.
+- The Zero 2 W's radio is also 2.4 GHz, one stream - but on SDIO, with
+  Linux behind it: several times faster for the same book.
+
+WHAT IT MEANS FOR BOOKS (at 1 - 2 MB/s):
+
+| What | Size | Time |
+|---|---|---|
+| An ordinary EPUB | a few MB | seconds |
+| A read-along book (audio in it) | 300 MB | about 3 - 5 minutes |
+| An upload from Creator (5.4) | the same | the same |
+| A book's audio streamed (/slice) | - | no trouble: a small part of it |
+
+WHAT THE SPIKE MUST ALSO TRY:
+
+- Range in its stand: the antenna is on the board, in an aluminium
+  stand. The signal measured where the box will sit, not on the desk
+  beside the router.
+- Speed with the screen running: the screen's DMA (14.7.1) and the gSPI's
+  PIO share the chip - the copy timed with the screen still and while it
+  draws.
+- Whether the RM2 takes a faster clock than 25 MHz on this board (an
+  overclock: tried, never shipped unless it holds for hours).
+
+#### 14.7.5 What it would mean for the product
 
 - If the numbers are good, the Presto is a whole Pico model with nothing
   made: a cased box with touch, SD, WiFi and a USB-C supply. Its 480 x
@@ -576,6 +623,13 @@ it.
   pre-loaded: https://shop.pimoroni.com/products/presto
 - Where the Presto's C/C++ support is (a user's find):
   https://forums.pimoroni.com/t/presto-c-c-libraries/28487
+- CYW43439 (2.4 GHz b/g/n, one antenna shared with Bluetooth, SDIO and
+  gSPI): https://www.farnell.com/datasheets/3758304.pdf; its family's
+  96 Mbps PHY figure: https://www.infineon.com/cms/en/product/wireless-connectivity/airoc-wi-fi-plus-bluetooth-combos/cyw43438/
+- gSPI by PIO on the RP2350 boards:
+  https://nuttx.apache.org/docs/latest/platforms/arm/rp23xx/boards/pimoroni-pico-plus-2-w/index.html;
+  its 50 MHz limit: https://github.com/adafruit/circuitpython/pull/9826;
+  the clocks (37.5 MHz; the RM2's 25 MHz): https://docs.embassy.dev/cyw43-pio
 - epubunum (the Delphi BookManager, Creator, the link):
   https://github.com/WhisperBooks/Epubunum - demos/BookManager/README.md,
   notes/Link-protocol.md sections 5, 8 and 12.

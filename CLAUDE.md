@@ -1860,4 +1860,16 @@ sources), CLAUDE.md, common/uVersion.pas (60). PANEL_VERSION stays 0.0.59.
   Pimoroni's boilerplate. Not this repository's code either way.
 - Nothing decided; no code.
 
-Last number used: 60
+Delivery 61 (on top of 8979e1f): THE PRESTO'S WIFI - notes only:
+notes/kickstarter.md (14.7.4 new, 14.7.5 was 14.7.4, sources), CLAUDE.md,
+common/uVersion.pas (61). PANEL_VERSION stays 0.0.59.
+- WHY (the owner, 16:40): "The presto has a CYW43439 - what's the Wifi
+  like?"; answered, then "yes" to adding it.
+- IN SHORT: a 2.4 GHz, one-stream radio; the limit is the half-duplex,
+  one-line gSPI by PIO to the RP2350 - about 25 MHz with the RM2 - so
+  about 1 - 2 MB/s: seconds for an EPUB, minutes for a read-along book.
+  The spike also tries range in the aluminium stand and speed while the
+  screen draws.
+- Nothing decided; no code.
+
+Last number used: 61
