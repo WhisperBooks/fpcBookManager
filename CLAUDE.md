@@ -10,18 +10,23 @@ A headless BookManager in Free Pascal (`server/`, bookmanagerd) and its
 Lazarus admin program (`admin/`, BookManagerAdmin); `common/` is shared.
 `panel/` is bookpanel: the server on a Pimoroni Display HAT Mini's screen
 and four buttons, or a HyperPixel 4's, the buttons drawn and touched -
-C++17 SINCE DELIVERY 52 (the owner 2026-12-11 03:27: "didn't want
-Python" - the Python panel of 49 - 50 was removed from the repository,
-49d0e00; never bring Python back). g++ and FreeType only; GPIO (the
-character device, v2), spidev, KMS/DRM and evdev by the kernel's own
-headers - no libgpiod, libdrm, SDL. Built by `make` in panel/ (the
-install script builds it on the Pi). THE DISPLAY IS LOOKED FOR AT EVERY
-START (the owner 02:51: "It must check which it has and if none of them
-must exit with a display not found error") - never the HAT's pins while
-the HyperPixel's overlay is set. The same rules otherwise (ASCII, a
-comment on every declaration, no secret logged or printed). Its link 2
-is link.cpp's own, checked against the protocol's test vectors at every
-start: a change to the link's proofs is made there too.
+FREE PASCAL SINCE DELIVERY 53 (the owner 2026-12-11: "didn't want
+Python", 03:27; the C++ of 52 removed for fpc, 64ff09e "Swith to fpc" -
+never bring Python or C++ back). Nothing beyond what comes with FPC: the
+link is uLinkCommon and admin/uAdminClient.pas (no LCL in it - the panel
+uses it as it is: keep it so), text is FreeType through fcl-image
+(freetypeh), the displays are the kernel's interfaces through
+uPanelKernel.pas - structures copied from the C headers, CHECKED AT
+EVERY START (KernelCheck: sizes, offsets, ioctl numbers; wrong = no
+display driven). Built in panel/: fpc -O2 -Fu../common -Fu../admin
+-FUlib bookpanel.lpr (install.sh does it as the folder's owner). FPC 3.2
+has no anonymous functions: a call to the server is a TPanelJob that
+says what is done with its answer, handled by TPanel, never by a screen
+(a screen may be gone by then); screens taken off are freed at the next
+turn of the loop. THE DISPLAY IS LOOKED FOR AT EVERY START (the owner
+02:51: "It must check which it has and if none of them must exit with a
+display not found error") - never the HAT's pins while the HyperPixel's
+overlay is set. The same rules as the server otherwise.
 The server speaks epubunum's link (its notes/Link-protocol.md is the
 reference; the Delphi code there - demos/common/uLink.pas, uLinkSite.pas -
 is what these units were ported from) and the admin calls of
@@ -1641,4 +1646,38 @@ common/uVersion.pas (52).
   look, the buttons, the DRM mode set, touch, which way 90 turns it; the
   build on the Zero (g++ there: a minute or two).
 
-Last number used: 52
+Delivery 53 (on top of 64ff09e "Swith to fpc", which removed the C++
+panel): THE PANEL IN FREE PASCAL (the owner 09:54 "would a fpc version of
+panel be possible?", 09:57 "build panel in fpc"). Files: panel/ (new:
+bookpanel.lpr, uPanelUi.pas, uPanelLink.pas, uPanelHw.pas,
+uPanelKernel.pas, uPanelGfx.pas, install.sh, README.md), README.md,
+CLAUDE.md, common/uVersion.pas (53). .gitignore unchanged (lib/ and
+panel/bookpanel were there). The server and admin/ unchanged.
+- The same program as 50 / 52: screens, buttons, settings file
+  (~/.config/bookpanel/panel.json), options, exit codes 3 / 4, service.
+- Reused, not copied: uLinkCommon (proofs, LinkSelfTest, JSON helpers),
+  uAdminClient.TAdminClient (Prove, Call, Adopt; FindServerPort,
+  SplitAddress, ResolveIPv4), uNet (TUdpListener, ParseAnnouncement).
+  The local token path is uPanelLink's own (uControl needs the server's
+  uSettings): /info?control proved, X-Link-Token to 127.0.0.1.
+- uPanelKernel: every record's size and the offsets that matter compared
+  with gcc's sizeof/offsetof of linux/gpio.h, drm/drm*.h, linux/input.h
+  on x86-64 (all equal); the ioctl numbers made from them equal gcc's.
+  input_event's time is two PtrInt (32-bit ARM: 16 bytes, as there).
+- fcl-image's FreeType binding: glyph widths equal the C build's (the
+  same fonts, sizes, text) - its records are laid out right on 64-bit.
+- SEEN HERE (x86-64, FPC 3.2.2, no warnings): --version, --help, bad
+  options (exit 2); no display -> exit 3 with both reasons; --check both
+  ways; --adopt from stdin (state 0600) and adopting by announcements;
+  --sim against the server: every screen; a reader paired by its code
+  (and a wrong code refused); a pairing ended; pairing by the code off and
+  on; rescan; log following; a 6a code shown, hidden, refused, and used
+  ("X is paired"); not paired; the server stopped and started (back by
+  itself); --sim-display hyperpixel: a reader paired by touch alone;
+  SIGTERM: exit 0, the last frame black.
+- NOT KNOWN UNTIL THE PI: everything of uPanelHw but the simulation (no
+  GPIO chip, SPI, DRM or touch here) - the ST7789, the TE look, the
+  buttons, the DRM mode set, touch, which way 90 turns it; KernelCheck
+  on 32-bit ARM (the Zero on a 32-bit OS); fcl-image's FreeType on ARM.
+
+Last number used: 53

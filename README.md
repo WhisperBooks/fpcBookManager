@@ -9,7 +9,7 @@ manage it from another computer.
 | `server/` | `bookmanagerd` - the server. A console program, Free Pascal only. |
 | `admin/` | `BookManagerAdmin` - its window, on another computer. Lazarus (LCL). |
 | `common/` | what both use: the link's constants, the link site, sockets. |
-| `panel/` | `bookpanel` - the server's own screen and four buttons: a Raspberry Pi (Zero 2 W) with Pimoroni's Display HAT Mini or HyperPixel 4 (touch). C++. |
+| `panel/` | `bookpanel` - the server's own screen and four buttons: a Raspberry Pi (Zero 2 W) with Pimoroni's Display HAT Mini or HyperPixel 4 (touch). Free Pascal. |
 | `notes/` | `Admin-protocol.md` - the calls the admin program makes. |
 
 The server speaks **the link** of [epubunum](https://github.com/WhisperBooks/Epubunum)
@@ -338,20 +338,24 @@ are in `BookManagerAdmin.ini` in the user's configuration folder.
 
 ## The panel (Display HAT Mini, HyperPixel 4)
 
-`panel/` (delivery 52, C++): a Raspberry Pi Zero 2 W with Pimoroni's
-Display HAT Mini - or HyperPixel 4, its four buttons drawn at the sides
-and touched - manages the server: the code a reader asks the server for
-is SHOWN there (the screen wakes, the HAT's LED blinks blue), readers
-nearby are asked to pair and their code typed with the buttons, pairings
-listed and ended, the library looked through again, pairing by the code
-on or off, the server's state and log. On the server's own Pi it needs
-nothing (the command line's token, proved as the command line does); on
-another computer it is paired once by the admin token (`bookpanel
---adopt`) and speaks link 2 as the admin program does. Which display it
-has is looked for at every start; with neither it ends with "display not
-found". `sudo sh panel/install.sh` builds it (g++ and FreeType, nothing
-else) and installs it as a service. panel/README.md has the rest; the
-server is unchanged.
+`panel/` (delivery 53, Free Pascal): a Raspberry Pi (Zero 2 W, Pi 5)
+with Pimoroni's Display HAT Mini - or HyperPixel 4, its four buttons
+drawn at the sides and touched - manages the server: the code a reader
+asks the server for is SHOWN there (the screen wakes, the HAT's LED
+blinks blue), readers nearby are asked to pair and their code typed with
+the buttons, pairings listed and ended, the library looked through
+again, pairing by the code on or off, the server's state and log. On the
+server's own Pi it needs nothing (the command line's token, proved as
+the command line does); on another computer it is paired once by the
+admin token (`bookpanel --adopt`) and speaks link 2 with the admin
+program's own client. Which display it has is looked for at every start;
+with neither it ends with "display not found". Built like the server:
+
+    fpc -O2 -Fu../common -Fu../admin -FUlib bookpanel.lpr     (in panel/; mkdir lib first)
+
+with `libfreetype-dev` and `fonts-dejavu-core` installed;
+`sudo sh panel/install.sh` builds it and installs it as a service.
+panel/README.md has the rest; the server is unchanged.
 
 ## Not built yet
 
