@@ -34,6 +34,21 @@ type
   the way was enough to get there at the second try). }
 function Activate(ASettings: TSettings; const AActivationKey, ALabel: string; ANewId: Boolean = False): string;
 
+{ A code for the owner to type on the site, signed in (or the QR code
+  of its Url): the server joins the account that types it - the way in
+  for a server WITH a screen (bookpanel, delivery 59). Makes the server
+  known to the site first when it is not (ALabel as Activate's). Raises
+  ELinkSite: 409 an account has it already (kept so), 429 too many codes
+  asked for; EActivateNeedsNewId as Activate. Never logs the code.
+  BLOCKS. }
+function AskJoinCode(ASettings: TSettings; const ALabel: string): TLinkSiteCode;
+{ Whether an account has the server now (the site asked once, the answer
+  kept, a change logged). Raises ELinkSite when the site was not reached
+  or refused - nothing is changed then. BLOCKS. }
+function CheckClaimed(ASettings: TSettings): Boolean;
+{ The server leaves its account (it stays known to the site, and may
+  join another). Pairings already made stay. Raises ELinkSite. BLOCKS. }
+procedure LeaveAccount(ASettings: TSettings);
 { Asks the site whether an account has the server and keeps the answer;
   a site that is not reached changes nothing. BLOCKS. }
 procedure AskClaimed(ASettings: TSettings);
@@ -92,12 +107,12 @@ begin
   TClaimThread.Create(ASettings);
 end;
 
-{ Activate's work; ActivateLock is held. }
-function ActivateLocked(ASettings: TSettings; const AActivationKey, ALabel: string; ANewId: Boolean): string;
+{ The server's key at the site, the server made known first when it is
+  not (ALabel, ANewId: as Activate's); ActivateLock is held. }
+function RegisteredKey(ASettings: TSettings; const ALabel: string; ANewId: Boolean): string;
 var
   Site: TLinkSite;
   Key: string;
-  Others: TLinkSiteInstalls;
 begin
   Key := ASettings.SiteKey;
   if Key = '' then
@@ -133,6 +148,17 @@ begin
       Site.Free;
     end;
   end;
+  Result := Key;
+end;
+
+{ Activate's work; ActivateLock is held. }
+function ActivateLocked(ASettings: TSettings; const AActivationKey, ALabel: string; ANewId: Boolean): string;
+var
+  Site: TLinkSite;
+  Key: string;
+  Others: TLinkSiteInstalls;
+begin
+  Key := RegisteredKey(ASettings, ALabel, ANewId);
   Site := TLinkSite.Create(APP_SERVER, ASettings.Id, Key, ASettings.SiteUrl);
   try
     try
@@ -163,6 +189,96 @@ begin
   end;
 end;
 
+function AskJoinCode(ASettings: TSettings; const ALabel: string): TLinkSiteCode;
+var
+  Site: TLinkSite;
+  Key: string;
+begin
+  ActivateLock.Enter;
+  try
+    Key := RegisteredKey(ASettings, ALabel, False);
+    Site := TLinkSite.Create(APP_SERVER, ASettings.Id, Key, ASettings.SiteUrl);
+    try
+      try
+        Result := Site.AskCode;
+      except
+        on E: ELinkSite do
+        begin
+          // 409: an account has it already - kept so, and said
+          if E.Status = 409 then
+            ASettings.SetClaimed(True);
+          raise;
+        end;
+      end;
+      // (the code is the way into the server's account: never logged)
+      if Result.ExpiresIn >= 120 then
+        Log('link site: a code was asked for, to join an account at %s (good for %d minutes)',
+          [Result.Site, Result.ExpiresIn div 60])
+      else
+        Log('link site: a code was asked for, to join an account at %s (good for %d s)',
+          [Result.Site, Result.ExpiresIn]);
+    finally
+      Site.Free;
+    end;
+  finally
+    ActivateLock.Leave;
+  end;
+end;
+
+function CheckClaimed(ASettings: TSettings): Boolean;
+var
+  Site: TLinkSite;
+  Others: TLinkSiteInstalls;
+  Was: Boolean;
+begin
+  if ASettings.SiteKey = '' then
+  begin
+    ASettings.SetClaimed(False);
+    Exit(False);
+  end;
+  ActivateLock.Enter;
+  try
+    Was := ASettings.Claimed;
+    Site := TLinkSite.Create(APP_SERVER, ASettings.Id, ASettings.SiteKey, ASettings.SiteUrl);
+    try
+      Result := Site.Status(Others);
+    finally
+      Site.Free;
+    end;
+    ASettings.SetClaimed(Result);
+    if Result and not Was then
+      Log('link site: joined the account (by its code); %d other installation(s) in it', [Length(Others)])
+    else if Was and not Result then
+      Log('link site: no account has this server now');
+  finally
+    ActivateLock.Leave;
+  end;
+end;
+
+procedure LeaveAccount(ASettings: TSettings);
+var
+  Site: TLinkSite;
+begin
+  if ASettings.SiteKey = '' then
+  begin
+    ASettings.SetClaimed(False);
+    Exit;
+  end;
+  ActivateLock.Enter;
+  try
+    Site := TLinkSite.Create(APP_SERVER, ASettings.Id, ASettings.SiteKey, ASettings.SiteUrl);
+    try
+      Site.Release;
+    finally
+      Site.Free;
+    end;
+    ASettings.SetClaimed(False);
+    Log('link site: left the account (pairings made stay; tickets are refused until it joins one)');
+  finally
+    ActivateLock.Leave;
+  end;
+end;
+
 procedure AskClaimed(ASettings: TSettings);
 var
   Site: TLinkSite;
@@ -172,8 +288,8 @@ begin
   if ASettings.SiteKey = '' then
   begin
     ASettings.SetClaimed(False);
-    Log('link site: not activated. Make a key at %s ("Make a key") and start once with --activate KEY',
-      [LINK_SITE_URL]);
+    Log('link site: not activated. Make a key at %s ("Make a key") and start once with --activate KEY ' +
+      '(or join from bookpanel: Server, Link site)', [LINK_SITE_URL]);
     Exit;
   end;
   Was := ASettings.Claimed;

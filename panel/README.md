@@ -28,6 +28,13 @@ can:
 - **Library** - the books, the folders and their free space; **Rescan**.
 - **Pairing by the code** - on or off.
 - **Server** - its names, version, address, time up, the link site.
+  **Link site** (build 59): in an account or not. **Join** shows a code
+  from the site, big, with its QR code and the minutes left: sign in at
+  link.epubunum.com on a phone or computer and type it (or scan the QR
+  code); the panel asks the site every few seconds and closes the code by
+  itself when the server is in the account ("Joined the account").
+  **Leave** (asked first) takes it out - pairings made stay. No key to
+  type, and nothing on the server's command line.
 - **Log** - the server's log, following as it grows.
 - **Readers asking to pair** (last: seldom used) - the readers whose link
   panel ("Get books from BookManager") is open right now, NOT every

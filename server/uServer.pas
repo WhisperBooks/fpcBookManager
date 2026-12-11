@@ -1857,11 +1857,27 @@ begin
   end;
 end;
 
+{ A refusal of the link site passed on: 502 when it was not reached (or
+  not trusted), its
+  own 409 (an account has the server) and 429 (too many), else 403 - with
+  its words. }
+procedure SendSiteError(AResponse: TFPHTTPConnectionResponse; E: ELinkSite);
+begin
+  if E.Status = 0 then
+    // (its words say so already: "the link site was not reached: ...")
+    SendError(AResponse, 502, E.Message)
+  else if (E.Status = 409) or (E.Status = 429) then
+    SendError(AResponse, E.Status, E.Message)
+  else
+    SendError(AResponse, 403, E.Message);
+end;
+
 procedure TBookServer.DoAdmin(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
 var
   O: TJSONObject;
   Next: Integer;
   S: string;
+  Code: TLinkSiteCode;
 begin
   if ACall.Doc = '/admin/status' then
     SendJson(AResponse, StatusJson)
@@ -2004,6 +2020,63 @@ begin
       end;
     end;
     Log('link site: %s', [S]);
+    SendJson(AResponse, StatusJson);
+  end
+  else if ACall.Doc = '/admin/site/code' then
+  begin
+    // a code shown on the server's own screen (bookpanel, delivery 59),
+    // typed on the site by the owner, signed in: no key to type
+    S := Trim(QueryValue(ACall.Query, 'label'));
+    if S = '' then
+      S := FSettings.SiteLabel;
+    try
+      Code := AskJoinCode(FSettings, S);
+    except
+      on E: EActivateNeedsNewId do
+      begin
+        SendError(AResponse, 409, E.Message);
+        Exit;
+      end;
+      on E: ELinkSite do
+      begin
+        SendSiteError(AResponse, E);
+        Exit;
+      end;
+    end;
+    O := TJSONObject.Create;
+    O.Add('ok', True);
+    O.Add('code', Code.Code);
+    O.Add('url', Code.Url);
+    O.Add('site', Code.Site);
+    O.Add('expiresIn', Code.ExpiresIn);
+    O.Add('interval', Code.Interval);
+    SendJson(AResponse, O);
+  end
+  else if ACall.Doc = '/admin/site/check' then
+  begin
+    // whether an account has the server now: the site asked once
+    try
+      CheckClaimed(FSettings);
+    except
+      on E: ELinkSite do
+      begin
+        SendSiteError(AResponse, E);
+        Exit;
+      end;
+    end;
+    SendJson(AResponse, StatusJson);
+  end
+  else if ACall.Doc = '/admin/site/leave' then
+  begin
+    try
+      LeaveAccount(FSettings);
+    except
+      on E: ELinkSite do
+      begin
+        SendSiteError(AResponse, E);
+        Exit;
+      end;
+    end;
     SendJson(AResponse, StatusJson);
   end
   else

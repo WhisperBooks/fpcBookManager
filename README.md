@@ -38,6 +38,12 @@ https://link.epubunum.com:
 
        bookmanagerd --activate ABCD-EFGH-JKMN
 
+   **Or, where the server has bookpanel's screen** (build 59): Server,
+   **Link site**, **Join** - the panel shows a code and its QR code; sign
+   in at the site on a phone or computer and type the code (or scan it).
+   The panel sees the server join. **Leave** takes it out of the account
+   again (to join another - a box given to someone else).
+
 2. **The admin program joins the same account.** Server tab, **Join my
    account...**: it shows a code, **Open in browser** opens the site's page
    with the code filled in.

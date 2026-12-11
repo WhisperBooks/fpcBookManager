@@ -21,7 +21,7 @@ uses
 
 const
   { The panel's version: the build of the repository it came with. }
-  PANEL_VERSION = '0.0.58';
+  PANEL_VERSION = '0.0.59';
 
 type
   TPanel = class;
@@ -45,7 +45,13 @@ type
     { pairing by the code changed: a toast }
     jaCodePairing,
     { new lines of the log (Serial: the log screen's) }
-    jaLog);
+    jaLog,
+    { a code to join an account: shown (delivery 59) }
+    jaSiteCode,
+    { whether an account has the server yet: the join screen told }
+    jaSiteCheck,
+    { the account left: a toast }
+    jaSiteLeft);
 
   { One call to the server, and what is done with its answer. }
   TPanelJob = class
@@ -226,7 +232,7 @@ function NameOf(AStatus: TJSONObject): string;
 implementation
 
 uses
-  Math, uLinkCommon, uAdminClient;
+  Math, uLinkCommon, uAdminClient, uPanelQr;
 
 const
   { How often the server is asked how it is, s; while it is not reached. }
@@ -239,6 +245,10 @@ const
   TOAST_SECONDS = 3.0;
   { A row of a list. }
   ROW = 26;
+  { The link site as shown (its calls are the server's). }
+  SITE_SHOWN = 'link.epubunum.com';
+  { A QR code's light: white, not the text's grey. }
+  C_WHITE: TRgb = (R: 255; G: 255; B: 255);
 
 { ---------------------------------------------------------------- helpers }
 
@@ -1417,7 +1427,54 @@ type
   public
     function Title(APanel: TPanel): string; override;
     function Lines(APanel: TPanel): TTextLines; override;
+    function Hints(APanel: TPanel): THints; override;
+    procedure Press(APanel: TPanel; ARole: TRole); override;
   end;
+
+  { The server's place at the link site: in an account or not; Join (a
+    code shown) or Leave (delivery 59). }
+  TSiteScreen = class(TTextScreen)
+  public
+    function Title(APanel: TPanel): string; override;
+    function Lines(APanel: TPanel): TTextLines; override;
+    function Hints(APanel: TPanel): THints; override;
+    procedure Press(APanel: TPanel; ARole: TRole); override;
+  end;
+
+  { A code from the link site, shown with its QR code, for the owner of
+    an account to type there, signed in; closes itself when the server is
+    in the account. }
+  TJoinScreen = class(TScreen)
+  private
+    { The code as shown ('ABCD-EFGH'), the site to sign in at. }
+    FCode, FSite: string;
+    { The QR code of the site's url with the code in it; whether made. }
+    FQr: TQrCode;
+    FHasQr: Boolean;
+    { When the code runs out, how often the site is asked, when it was. }
+    FUntil, FInterval, FAsked: Double;
+  public
+    { A check is on its way; why the last one did not work ('' = it did). }
+    Checking: Boolean;
+    Why: string;
+    { From /admin/site/code's answer. }
+    constructor Create(AAnswer: TJSONObject);
+    function Title(APanel: TPanel): string; override;
+    function Hints(APanel: TPanel): THints; override;
+    procedure Press(APanel: TPanel; ARole: TRole); override;
+    procedure Update(APanel: TPanel); override;
+    procedure Draw(APanel: TPanel; C: TPanelCanvas; ATop, ABottom: Double); override;
+    { Whether the code has run out. }
+    function Expired: Boolean;
+  end;
+
+{ The call for a code to join an account. }
+function JoinCodeJob: TPanelJob;
+begin
+  Result := TPanelJob.Create('POST', '/admin/site/code', jaSiteCode, 'Asking the link site for a code...');
+  Result.Timeout := ADMIN_TIMEOUT_SITE;
+  Result.FailTitle := 'No code';
+end;
 
 function TServerScreen.Title(APanel: TPanel): string;
 begin
@@ -1434,11 +1491,11 @@ begin
   S := APanel.Status;
   Site := JObj(S, 'site');
   if JBool(Site, 'claimed', False) then
-    Account := 'in your account'
+    Account := 'in an account'
   else if JBool(Site, 'registered', False) then
-    Account := 'registered, in no account'
+    Account := 'known, in no account'
   else
-    Account := 'not activated';
+    Account := 'in no account';
   Nick := JStr(S, 'nick');
   if Nick = '' then
     Nick := '(its name)';
@@ -1458,6 +1515,213 @@ begin
   else
     AddLine(Result, Line_('Readers', 'NOT heard (UDP 47820)', C_RED));
   AddLine(Result, Line_('Panel', PANEL_VERSION + ' (Free Pascal), ' + APanel.ClientKind, C_DIM));
+end;
+
+function TServerScreen.Hints(APanel: TPanel): THints;
+begin
+  Result := inherited Hints(APanel);
+  Result[roOk] := 'Link site';
+end;
+
+procedure TServerScreen.Press(APanel: TPanel; ARole: TRole);
+begin
+  if ARole = roOk then
+    APanel.Push(TSiteScreen.Create)
+  else
+    inherited Press(APanel, ARole);
+end;
+
+function TSiteScreen.Title(APanel: TPanel): string;
+begin
+  Result := 'Link site';
+end;
+
+function TSiteScreen.Lines(APanel: TPanel): TTextLines;
+var
+  Site: TJSONObject;
+begin
+  Result := nil;
+  Site := JObj(APanel.Status, 'site');
+  if JBool(Site, 'claimed', False) then
+  begin
+    AddLine(Result, Line_('Account', 'joined', C_GREEN));
+    AddLine(Result, Line_('Site', SITE_SHOWN, C_TEXT));
+    AddLine(Result, Line_('', 'Readers signed in to the same account pair with this server by themselves, ' +
+      'no code typed. Leave, and it may join another account.', C_DIM));
+  end
+  else
+  begin
+    AddLine(Result, Line_('Account', 'none', C_AMBER));
+    AddLine(Result, Line_('Site', SITE_SHOWN, C_TEXT));
+    AddLine(Result, Line_('', 'Join: a code is shown here. Sign in at ' + SITE_SHOWN + ' on a phone or ' +
+      'computer and type it (or scan its QR code). The account''s readers then pair by themselves.', C_DIM));
+  end;
+end;
+
+function TSiteScreen.Hints(APanel: TPanel): THints;
+begin
+  Result := inherited Hints(APanel);
+  if JBool(JObj(APanel.Status, 'site'), 'claimed', False) then
+    Result[roOk] := 'Leave'
+  else
+    Result[roOk] := 'Join';
+end;
+
+procedure TSiteScreen.Press(APanel: TPanel; ARole: TRole);
+var
+  Job: TPanelJob;
+begin
+  if ARole <> roOk then
+  begin
+    inherited Press(APanel, ARole);
+    Exit;
+  end;
+  if JBool(JObj(APanel.Status, 'site'), 'claimed', False) then
+  begin
+    Job := TPanelJob.Create('POST', '/admin/site/leave', jaSiteLeft, 'Leaving the account...');
+    Job.Timeout := ADMIN_TIMEOUT_SITE;
+    APanel.Push(TConfirmScreen.Create('Leave the account?', 'Readers paired already stay paired. Others ' +
+      'of the account no longer pair by themselves, until this server joins an account again.', Job));
+  end
+  else
+    APanel.Run(JoinCodeJob);
+end;
+
+constructor TJoinScreen.Create(AAnswer: TJSONObject);
+var
+  Url: string;
+begin
+  inherited Create;
+  FCode := JStr(AAnswer, 'code');
+  FSite := JStr(AAnswer, 'site', SITE_SHOWN);
+  Url := JStr(AAnswer, 'url');
+  FHasQr := (Url <> '') and QrEncode(Url, FQr);
+  FUntil := Monotonic + JInt(AAnswer, 'expiresIn', 600);
+  FInterval := Max(2, JInt(AAnswer, 'interval', 5));
+  FAsked := Monotonic;
+end;
+
+function TJoinScreen.Title(APanel: TPanel): string;
+begin
+  Result := 'Join an account';
+end;
+
+function TJoinScreen.Expired: Boolean;
+begin
+  Result := Monotonic >= FUntil;
+end;
+
+function TJoinScreen.Hints(APanel: TPanel): THints;
+begin
+  if Expired then
+    Result := H('', '', 'New code', 'Back')
+  else
+    Result := H('', '', '', 'Back');
+end;
+
+procedure TJoinScreen.Press(APanel: TPanel; ARole: TRole);
+begin
+  if (ARole = roOk) and Expired then
+  begin
+    APanel.Pop;
+    APanel.Run(JoinCodeJob);
+  end
+  else if ARole = roBack then
+    APanel.Pop;
+end;
+
+procedure TJoinScreen.Update(APanel: TPanel);
+var
+  Job: TPanelJob;
+begin
+  if JBool(JObj(APanel.Status, 'site'), 'claimed', False) then
+  begin
+    // typed on the site: done (when another screen is on top, at the
+    // next state after it is gone)
+    if APanel.Top <> Self then
+      Exit;
+    APanel.Pop;
+    APanel.Toast('Joined the account', C_GREEN);
+    APanel.FlashGreen;
+    Exit;
+  end;
+  if Checking or Expired or (APanel.Top <> Self) or (Monotonic - FAsked < FInterval) then
+    Exit;
+  FAsked := Monotonic;
+  Checking := True;
+  Job := TPanelJob.Create('POST', '/admin/site/check', jaSiteCheck);
+  Job.Timeout := ADMIN_TIMEOUT_SITE;
+  APanel.Background(Job);
+end;
+
+procedure TJoinScreen.Draw(APanel: TPanel; C: TPanelCanvas; ATop, ABottom: Double);
+var
+  M, N, X, Y, Q: Integer;
+  X0, Y0, TX, TW, Ty: Double;
+  Left: Int64;
+  L: TStringList;
+  I: Integer;
+  Colour: TRgb;
+begin
+  TX := 12;
+  // a code run out is no longer offered to a phone's camera
+  if FHasQr and not Expired then
+  begin
+    // the QR code at the left, whole modules, its light border of 4
+    N := FQr.Size + 8;
+    M := Max(2, Trunc((ABottom - ATop - 4) / N));
+    X0 := 12;
+    Y0 := ATop + 2;
+    C.Rectangle(X0, Y0, X0 + N * M - 1 / C.Scale, Y0 + N * M - 1 / C.Scale, C_WHITE);
+    for Y := 0 to FQr.Size - 1 do
+      for X := 0 to FQr.Size - 1 do
+        if QrDark(FQr, X, Y) then
+          C.Rectangle(X0 + (X + 4) * M, Y0 + (Y + 4) * M, X0 + (X + 5) * M - 1 / C.Scale,
+            Y0 + (Y + 5) * M - 1 / C.Scale, C_BLACK);
+    TX := X0 + N * M + 12;
+  end;
+  TW := PANEL_WIDTH - 12 - TX;
+  Ty := ATop;
+  L := WrapText(C, 'Scan it - or sign in at ' + FSite + ' and type:', APanel.Fonts.Small, TW);
+  try
+    for I := 0 to L.Count - 1 do
+    begin
+      C.Text(TX, Ty, L[I], APanel.Fonts.Small, C_DIM);
+      Ty := Ty + 15;
+    end;
+  finally
+    L.Free;
+  end;
+  Ty := Ty + 4;
+  // 'ABCD-EFGH': a half a line, big
+  if Expired then
+    Colour := C_DIM
+  else
+    Colour := C_AMBER;
+  Q := Pos('-', FCode);
+  if Q > 0 then
+  begin
+    C.Text(TX, Ty, Copy(FCode, 1, Q - 1), APanel.Fonts.Digit, Colour);
+    C.Text(TX, Ty + 40, Copy(FCode, Q + 1, MaxInt), APanel.Fonts.Digit, Colour);
+    Ty := Ty + 84;
+  end
+  else
+  begin
+    C.Text(TX, Ty, FitText(C, FCode, APanel.Fonts.Digit, TW), APanel.Fonts.Digit, Colour);
+    Ty := Ty + 44;
+  end;
+  if Expired then
+    C.Text(TX, Ty, 'The code has run out.', APanel.Fonts.Small, C_RED)
+  else
+  begin
+    Left := Trunc(FUntil - Monotonic);
+    if Left >= 60 then
+      C.Text(TX, Ty, Format('%d min left', [(Left + 59) div 60]), APanel.Fonts.Small, C_DIM)
+    else
+      C.Text(TX, Ty, Format('%d s left', [Left]), APanel.Fonts.Small, C_DIM);
+  end;
+  if Why <> '' then
+    C.Text(TX, Ty + 15, FitText(C, Why, APanel.Fonts.Small, TW), APanel.Fonts.Small, C_AMBER);
 end;
 
 type
@@ -2040,8 +2304,21 @@ begin
     else
       NextPoll := Monotonic + POLL_SECONDS;
   end;
+  if AJob.Action = jaSiteCheck then
+    for I := 0 to Stack.Count - 1 do
+      if TObject(Stack[I]) is TJoinScreen then
+      begin
+        TJoinScreen(Stack[I]).Checking := False;
+        if AJob.Failed then
+          TJoinScreen(Stack[I]).Why := AJob.Why
+        else
+          TJoinScreen(Stack[I]).Why := '';
+      end;
   if AJob.Failed then
   begin
+    if AJob.Action = jaSiteCheck then
+      // asked again at the next turn; the join screen shows why
+      Exit;
     if AJob.Action in [jaPoll, jaLog] then
       NoteError(AJob)
     else if AJob.NotPaired then
@@ -2093,6 +2370,8 @@ begin
         Toast(AJob.A2 + ' is no longer paired', C_TEXT);
       end;
     jaRefused: Toast('Refused', C_TEXT);
+    jaSiteCode: Push(TJoinScreen.Create(AJob.Answer));
+    jaSiteLeft: Toast('Left the account', C_TEXT);
     jaCodePairing:
       if JBool(Status, 'codePairing', False) then
         Toast('Code pairing: on', C_TEXT)
@@ -2484,7 +2763,8 @@ begin
     until Job = nil;
     if (Now_ >= NextPoll) and (Busy = '') then
       Poll;
-    if FScreenOn and (FSleepAfter > 0) and (Now_ - FLastInput > FSleepAfter) and (JObj(Status, 'pairing') = nil) then
+    if FScreenOn and (FSleepAfter > 0) and (Now_ - FLastInput > FSleepAfter) and (JObj(Status, 'pairing') = nil) and
+      not (Top is TJoinScreen) then
       SleepScreen;
     // what changes with time: the code's seconds, the busy mark, a toast
     Tick := Trunc(Now_ * 4);

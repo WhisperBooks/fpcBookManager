@@ -346,7 +346,8 @@ them:
 7. The licence of this repository's software.
 8. Whose campaign: SB Components' or ours?
 9. A Pico model (14): later or never; and if later, which display - the
-   Display Pack 2.0 (the HAT's twin), a ResTouch board, or Presto?
+   Display Pack 2.0 (the HAT's twin), a ResTouch board, or Presto (one
+   ordered: 14.7)?
 
 ## 13. An order of work, if it goes ahead
 
@@ -418,7 +419,8 @@ What follows from them:
   SD, WiFi and PSRAM. For a prototype, and maybe for a first run, it
   needs no hardware made at all - only firmware. Selling it re-flashed
   under our name raises 8's and 9's questions (who is the manufacturer;
-  Pimoroni's agreement; their certificates), so ask Pimoroni.
+  Pimoroni's agreement; their certificates), so ask Pimoroni. ONE IS
+  ORDERED (14.7) - and its screen is not like the others (14.7.1).
 
 ### 14.4 Where it gets tight
 
@@ -465,7 +467,68 @@ What follows from them:
 A day or two, on a Pico Plus 2 W (or Presto) with a card: serve `/info`,
 `/books` and `/book` (link 1 is enough to measure), announce by UDP, and
 time a large book to a real reader. That answers the two real questions -
-speed, and memory with several readers - before anything else.
+speed, and memory with several readers - before anything else. On the
+Presto there is a third (14.7.1): whether its screen stays smooth while a
+book goes out.
+
+### 14.7 The Presto (ordered by the owner, 2026-12-11)
+
+The owner has ordered a Pimoroni Presto, so the spike of 14.6 will be on
+it.
+
+#### 14.7.1 Its screen is fed all the time
+
+- The other displays of 14.3 are SPI panels with their own memory (as the
+  Display HAT Mini): written when something changes, then left alone.
+  The Presto's is an ST7701 RGB panel: the RP2350 itself must send it
+  every pixel of every frame, all the time, by PIO and DMA - as a Pi
+  feeds the HyperPixel, but with no GPU to do it.
+- Pimoroni's driver keeps a whole frame in the chip's own RAM (480 x 480
+  x 2 bytes is 450 KB of its 520 KB). A community driver (ST7701Cached,
+  Andrew Capon's) keeps the frame in PSRAM and only 2,880 bytes of it in
+  the chip's RAM.
+- Either way the screen takes memory bandwidth and DMA without a pause,
+  and WiFi (the RM2 module by SPI and PIO) and the SD card share them.
+  The split of 14.2 still holds (core 1 the screen and touch, core 0 the
+  network and the card), but the cores are not all that is shared.
+- So the screen must not be redrawn needlessly: the panel's screens
+  change seldom, and a book being sent changes nothing on them but a
+  count.
+
+#### 14.7.2 What the spike must answer on it
+
+1. SPEED: a large book from the card to a reader over WiFi, timed - with
+   the screen running, not only with it off. Compare with the Zero 2 W
+   sending the same book.
+2. MEMORY: several readers at once (a list, a book, audio slices), the
+   frame in PSRAM, lwIP's buffers in the chip's RAM - what is left.
+3. THE SCREEN: smooth (no tearing, no stalls) while a book goes out; and
+   touch still answered.
+
+#### 14.7.3 How
+
+- FIRST, ON THE DAY IT COMES (an hour): it arrives with MicroPython and
+  Pimoroni's examples. A few lines - WiFi up, the card mounted, a socket
+  serving one file - timed with `curl` from the Pi 5, the screen off and
+  then drawing. A throwaway measurement only, not product code: it
+  answers question 1 roughly before any toolchain is installed.
+- THEN, THE REAL SPIKE: the Pico SDK, from Pimoroni's Presto boilerplate
+  (C++); the board's drivers (the ST7701, the touch, the card) are in
+  their pimoroni-pico library, not in the boilerplate itself. Serve
+  `/info`, `/books` and `/book` (link 1), announce by UDP, and let a real
+  reader (the Boox) list and fetch a book - questions 1 to 3 properly.
+- Its language is the firmware's own choice (14.5): this repository's
+  rules (Free Pascal only; no Python or C++ for the panel) are for this
+  repository, and the firmware would be a repository of its own.
+
+#### 14.7.4 What it would mean for the product
+
+- If the numbers are good, the Presto is a whole Pico model with nothing
+  made: a cased box with touch, SD, WiFi and a USB-C supply. Its 480 x
+  480 square screen wants a layout of its own (the HyperPixel's 800 x 480
+  does not fit; the HAT's 320 x 240 at 1.5 times nearly does).
+- Selling Prestos with our firmware is still Pimoroni's to agree to
+  (14.3), and 8's manufacturer question goes with it.
 
 ## Sources
 
@@ -506,6 +569,13 @@ speed, and memory with several readers - before anything else.
 - Pimoroni Presto: https://shop.pimoroni.com/products/presto and
   https://www.cnx-software.com/2025/04/14/pimoroni-presto-raspberry-pi-rp2350-4-inch-wireless-desktop-touch-display/
 - Pico W throughput (about 10 Mbps, Arduino): https://nexp.tistory.com/3901
+- The Presto's ST7701 drivers (a whole frame in RAM; the cached one, 2,880
+  bytes): https://github.com/AndrewCapon/presto-cached-examples
+- Presto for C++: https://github.com/pimoroni/presto-boilerplate and
+  https://github.com/pimoroni/pimoroni-pico (its drivers); MicroPython
+  pre-loaded: https://shop.pimoroni.com/products/presto
+- Where the Presto's C/C++ support is (a user's find):
+  https://forums.pimoroni.com/t/presto-c-c-libraries/28487
 - epubunum (the Delphi BookManager, Creator, the link):
   https://github.com/WhisperBooks/Epubunum - demos/BookManager/README.md,
   notes/Link-protocol.md sections 5, 8 and 12.

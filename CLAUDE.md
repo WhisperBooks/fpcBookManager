@@ -1800,4 +1800,64 @@ CLAUDE.md, common/uVersion.pas (58).
   list titled anew - all fit at 320 x 240.
 - The admin program says nothing of "nearby" (its Devices tab: unchanged).
 
-Last number used: 58
+Delivery 59 (on top of 58): THE PANEL JOINS AN ACCOUNT BY A CODE. Files:
+server/uActivate.pas, server/uServer.pas, panel/uPanelQr.pas (new),
+panel/uPanelUi.pas (PANEL_VERSION 0.0.59), notes/Admin-protocol.md,
+panel/README.md, README.md, CLAUDE.md, common/uVersion.pas (59).
+- WHY (the owner, 13:46 - 13:49): a prototype for his sister, her WiFi
+  set beforehand (nmcli, answered); then "This means that panel needs a
+  way to add the link code to server." Chosen (said to him, 13:50): no key
+  typed with four buttons - the panel SHOWS a code, as the admin
+  program's "Join my account"; and Leave, since the box is in HIS account
+  now and must leave it to join hers.
+- THE SITE HAD IT ALL (epubunum's web/link/api, read): code.php gives any
+  registered installation with no account a code ("ABCD-EFGH", url with
+  ?code=, site, expires_in, interval; 409 has an account, 429 too many an
+  hour); status.php says claimed; release.php leaves (stays registered).
+  No change to the link or the site.
+- SERVER: uActivate - RegisteredKey (Activate's registering, taken out),
+  AskJoinCode, CheckClaimed, LeaveAccount, all under ActivateLock; the
+  code NEVER logged. uServer - POST /admin/site/code, /check, /leave;
+  SendSiteError (502 not reached, 409, 429, else 403 - the site's words).
+  The start's "not activated" line names bookpanel's way too.
+- PANEL: Server screen OK = "Link site" -> TSiteScreen (Account joined /
+  none; Join / Leave). Join -> TJoinScreen: the QR code of the url (left,
+  whole modules, 4 of light round it), "Scan it - or sign in at <site>
+  and type:", the code in two halves (Digit font), minutes left; asks
+  /admin/site/check every `interval` s (one at a time - Checking), its
+  failures quiet (shown small on the screen); claimed -> back, toast
+  "Joined the account", LED green. Run out: the QR code gone, the code
+  grey, OK "New code". The screen does not sleep while it is shown.
+  Leave asked first (TConfirmScreen). The server's "Link site" line now
+  "in an account" / "in no account".
+- uPanelQr.pas: QR codes, byte mode, level M, versions 1 - 10 (213
+  bytes), Reed-Solomon, all 8 masks by the standard's penalties. Nothing
+  beyond FPC.
+- SEEN HERE: 23 texts (1 - 213 bytes, every version) encoded and read
+  back by OpenCV's QRCodeDetector; the QR code read from the panel's own
+  screenshots (HAT and HyperPixel) = the url with the code shown. With a
+  fake site (a Python stand-in kept outside the repository, plain HTTP, the server's siteUrl pointed at
+  it): join -> code shown -> "typed" -> "Joined the account" (HyperPixel's
+  toast seen) -> Leave -> confirm -> none; a code run out (6 s) -> New code
+  -> a new one; the site down -> "No code: the link site was not reached:
+  Connect to 127.0.0.1:8099 failed."; no code in the server's log.
+- NOT SEEN: the real link.epubunum.com (its code.php for an app of
+  "BookManager" - the PHP takes any installation); a phone scanning the
+  panel's QR code.
+
+Delivery 60 (on top of 59 - 59 not pushed yet): THE PRESTO - notes only:
+notes/kickstarter.md (14.3's Presto point, 14.6, 14.7 new, 12.9,
+sources), CLAUDE.md, common/uVersion.pas (60). PANEL_VERSION stays 0.0.59.
+- WHY (the owner, 16:24): "I've ordered a Pimoroni Presto"; 16:27 "Add
+  notes".
+- FOUND: the Presto's screen is an ST7701 RGB panel the RP2350 feeds all
+  the time (PIO + DMA) - Pimoroni's driver holds a whole frame in RAM, a
+  community one (ST7701Cached) holds it in PSRAM with 2,880 bytes cached.
+  So the spike has a third question: the screen smooth while a book goes
+  out (and speed measured with the screen running).
+- A MicroPython timing on the day it comes is suggested as a THROWAWAY
+  measurement (it is pre-loaded); the real spike on the Pico SDK from
+  Pimoroni's boilerplate. Not this repository's code either way.
+- Nothing decided; no code.
+
+Last number used: 60
