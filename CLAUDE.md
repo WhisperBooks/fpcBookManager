@@ -1872,4 +1872,18 @@ common/uVersion.pas (61). PANEL_VERSION stays 0.0.59.
   screen draws.
 - Nothing decided; no code.
 
-Last number used: 61
+Delivery 62 (on top of 3393393): "TURBO MODE" - notes only:
+notes/kickstarter.md (14.7.5 new, 14.7.6 was 14.7.5, a source),
+CLAUDE.md, common/uVersion.pas (62). PANEL_VERSION stays 0.0.59.
+- WHY (the owner, 17:00): the screen announces "Turbo Mode" and goes off
+  during heavy traffic, so the second core can help download; back to
+  "Display Mode" after. "y" (17:03) to noting it.
+- ANSWERED: two cores cannot share one download (one gSPI wire; lwIP on
+  one core); the screen off frees the bus (the panel's constant DMA) -
+  likely the gain; core 1 helps by reading the card ahead while core 0
+  sends (card and WiFi at once). Notice before dark, the LEDs for
+  progress, touch wakes, a slower-refresh middle way, large books only.
+  The spike times it four ways.
+- Nothing decided; no code.
+
+Last number used: 62

@@ -568,7 +568,57 @@ WHAT THE SPIKE MUST ALSO TRY:
 - Whether the RM2 takes a faster clock than 25 MHz on this board (an
   overclock: tried, never shipped unless it holds for hours).
 
-#### 14.7.5 What it would mean for the product
+#### 14.7.5 "Turbo Mode" (the owner's idea, 17:00)
+
+THE IDEA: when heavy traffic is due (a book being downloaded), the screen
+says it is entering "Turbo Mode" and switches off, freeing the second
+core to help; when it is done, back to "Display Mode".
+
+WHAT HOLDS AND WHAT DOES NOT:
+
+- TWO CORES CANNOT SHARE ONE DOWNLOAD. The limit is the one half-duplex
+  wire to the WiFi chip (14.7.4): one transfer on it at a time, whichever
+  core starts it. lwIP is made to run on one core (the Pico SDK keeps it
+  on one), and a TCP stream to a reader is one ordered sequence. Two cores
+  "downloading" would queue for the same wire.
+- THE SCREEN OFF FREES THE BUS - likely the real gain. The panel is fed
+  every pixel of every frame (14.7.1); that DMA and PSRAM traffic
+  competes with the gSPI's PIO and with the SD card. Stopped, they have
+  the chip to themselves. And core 1, if it drove the screen, is free.
+- THE SECOND CORE PAYS OFF BY OVERLAPPING THE CARD AND THE NETWORK. Alone,
+  one core alternates: read a piece from the card, send it, read the next
+  - card and WiFi each idle half the time. With core 1 reading the next
+  piece into a second buffer while core 0 sends the one before, both run
+  at once: the speed of the slower of the two, not their alternation. If
+  both are about 1.5 MB/s, that is near twice as fast.
+- So Turbo Mode, made: the screen off, core 1 reading ahead from the
+  card, core 0 sending.
+
+MAKING IT FRIENDLY:
+
+- A few seconds' notice before the screen goes dark - "Sending <title> -
+  screen resting" - so dark is not taken for broken.
+- The Presto's seven RGB LEDs (on its back, for ambient light) show
+  progress while the screen is off: a slow sweep, or filling.
+- A touch wakes the screen (some speed given back); the end of the
+  transfer returns it to Display Mode by itself.
+- A middle way, if the driver allows: a lower refresh rate, or half the
+  resolution with pixels doubled, while a book goes out - less bus taken,
+  and a small book never darkens the screen at all.
+- Only for large transfers (a read-along book), not for an EPUB of a few
+  MB that is gone in seconds.
+
+THE SPIKE DECIDES (with 14.7.2): one large book timed four ways -
+
+1. the screen on;
+2. the screen on, slower refresh (or half resolution);
+3. the screen off;
+4. the screen off, core 1 reading ahead.
+
+If 3 and 4 are not clearly faster than 1, Turbo Mode is not worth its
+dark screen.
+
+#### 14.7.6 What it would mean for the product
 
 - If the numbers are good, the Presto is a whole Pico model with nothing
   made: a cased box with touch, SD, WiFi and a USB-C supply. Its 480 x
@@ -623,6 +673,8 @@ WHAT THE SPIKE MUST ALSO TRY:
   pre-loaded: https://shop.pimoroni.com/products/presto
 - Where the Presto's C/C++ support is (a user's find):
   https://forums.pimoroni.com/t/presto-c-c-libraries/28487
+- The Presto's seven RGB LEDs (ambient lighting): the CNX Software article
+  above.
 - CYW43439 (2.4 GHz b/g/n, one antenna shared with Bluetooth, SDIO and
   gSPI): https://www.farnell.com/datasheets/3758304.pdf; its family's
   96 Mbps PHY figure: https://www.infineon.com/cms/en/product/wireless-connectivity/airoc-wi-fi-plus-bluetooth-combos/cyw43438/
