@@ -851,6 +851,9 @@ type
     { The backlight's folder ('' = none), whether the screen is made black. }
     FLight: string;
     FDark: Boolean;
+    { The backlight's level when on: as it was found, or its most when it
+      was found off (sysfs keeps it after we end - delivery 57). }
+    FOnLevel: string;
     { The first card with a connected DPI output: its mode set on a buffer. }
     procedure OpenDrm;
     { Whether card AFd has one; if so it is taken. }
@@ -869,6 +872,10 @@ type
     procedure Take(const E: TInputEvent);
     { The first backlight whose brightness can be written ('' = none). }
     function FindBacklight: string;
+    { File AName of the backlight's folder, its first line ('' = unread). }
+    function ReadLight(const AName: string): string;
+    { The backlight's brightness written; False when it could not be. }
+    function WriteLight(const ALevel: string): Boolean;
   public
     { Takes the screen and the touch panel. ARotate: how the wide picture
       is turned onto the upright panel; ATouchRotate: the touches ('same'
@@ -914,6 +921,16 @@ begin
     FTouchRotate := ((StrToIntDef(ATouchRotate, 0) mod 360) + 360) mod 360;
   FFonts := THpFonts.Create;
   FLight := FindBacklight;
+  if FLight <> '' then
+  begin
+    // an earlier run's end, or anything else, may have left it off
+    FOnLevel := ReadLight('brightness');
+    if StrToIntDef(FOnLevel, 0) <= 0 then
+      FOnLevel := ReadLight('max_brightness');
+    if StrToIntDef(FOnLevel, 0) <= 0 then
+      FOnLevel := '1';
+  end;
+  Backlight(True);
 end;
 
 destructor THyperPixel.Destroy;
@@ -921,6 +938,9 @@ begin
   if FTouch >= 0 then
     FpClose(FTouch);
   CloseDrm;
+  // the console is shown again: lit, as it was found (not as TPanel.Close left it)
+  if FLight <> '' then
+    WriteLight(FOnLevel);
   FFingers.Free;
   FFonts.Free;
   inherited Destroy;
@@ -1358,39 +1378,56 @@ begin
   end;
 end;
 
+function THyperPixel.ReadLight(const AName: string): string;
+var
+  F: TextFile;
+begin
+  Result := '';
+  try
+    AssignFile(F, FLight + '/' + AName);
+    Reset(F);
+    try
+      ReadLn(F, Result);
+    finally
+      CloseFile(F);
+    end;
+  except
+    Result := '';
+  end;
+  Result := Trim(Result);
+end;
+
+function THyperPixel.WriteLight(const ALevel: string): Boolean;
+var
+  F: TextFile;
+begin
+  try
+    AssignFile(F, FLight + '/brightness');
+    Rewrite(F);
+    try
+      WriteLn(F, ALevel);
+    finally
+      CloseFile(F);
+    end;
+    Result := True;
+  except
+    Result := False;
+  end;
+end;
+
 procedure THyperPixel.Backlight(AOn: Boolean);
 var
   Level: string;
-  F: TextFile;
 begin
   if FLight <> '' then
   begin
-    Level := '0';
-    try
-      if AOn then
-      begin
-        AssignFile(F, FLight + '/max_brightness');
-        Reset(F);
-        try
-          ReadLn(F, Level);
-        finally
-          CloseFile(F);
-        end;
-        Level := Trim(Level);
-        if Level = '' then
-          Level := '1';
-      end;
-      AssignFile(F, FLight + '/brightness');
-      Rewrite(F);
-      try
-        WriteLn(F, Level);
-      finally
-        CloseFile(F);
-      end;
+    if AOn then
+      Level := FOnLevel
+    else
+      Level := '0';
+    if WriteLight(Level) then
       Exit;
-    except
-      FLight := '';
-    end;
+    FLight := '';
   end;
   FDark := not AOn;
   if not AOn then

@@ -15,7 +15,7 @@ const
   { Changes only when the owner says. }
   VERSION_MINOR = 0;
   { The delivery that last changed the repository. }
-  VERSION_BUILD = 56;
+  VERSION_BUILD = 57;
 
 { The version as text: '0.0.1'. }
 function VersionText: string;

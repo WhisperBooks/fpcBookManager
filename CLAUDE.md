@@ -1759,4 +1759,26 @@ common/uVersion.pas (56).
   touch, SD, PSRAM, WiFi). A one- or two-day spike suggested (14.6).
 - Nothing decided; no code.
 
-Last number used: 56
+Delivery 57 (on top of 56, pushed as 6370e20): THE HYPERPIXEL LEFT DARK.
+Files: panel/uPanelHw.pas, panel/uPanelUi.pas (PANEL_VERSION 0.0.57),
+panel/README.md, CLAUDE.md, common/uVersion.pas (57).
+- SEEN (the owner, 12:42 - 12:58, the Zero 2 W with the HyperPixel 4,
+  bookmanagerd run by hand, not a service): THE PANEL WORKS - its first
+  real hardware. Then Ctrl+C (to activate the server in his account):
+  the screen stayed black - no console - and `./bookpanel` again showed
+  nothing.
+- WHY: TPanel.Close ends with Backlight(False); on the HyperPixel that is
+  /sys/class/backlight/*/brightness = 0 (writable by the udev rule), and
+  sysfs keeps it after the program. Nothing turned it on at the next
+  start - only Wake does, and a panel starts awake. (The HAT's backlight
+  is a GPIO line held by each run: not affected. The window: not either.)
+- NOW: THyperPixel keeps a level for "on" (FOnLevel: the brightness
+  found at the start, or max_brightness when found 0, or '1'), turns it on
+  in its constructor, and writes it back in its destructor after the CRTC
+  is given back (the console lit again). ReadLight / WriteLight.
+- NOT SEEN: the fix on the Zero (built here, 9458 lines, no warnings;
+  THyperPixel cannot run here). Until then: `for b in
+  /sys/class/backlight/*; do cat $b/max_brightness > $b/brightness; done`.
+- STILL NOT SEEN: the HAT (shipping), the desktop window on a Pi.
+
+Last number used: 57

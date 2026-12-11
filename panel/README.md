@@ -271,7 +271,10 @@ sequence), its buttons, LED, D/C and backlight lines by the GPIO
 character device (v2). The HyperPixel: a KMS/DRM dumb buffer on its DPI
 output (the mode it had is put back at the end), the Goodix touch panel
 by evdev (multi-touch), its backlight by sysfs (else the screen is made
-black). The kernel's structures are copied by hand into
+black). sysfs keeps the backlight's level after the panel ends, so the
+panel turns it on when it starts and gives it back lit when it ends (the
+console is shown again) - build 57; before, a stopped panel left the
+HyperPixel dark, console and next run too. The kernel's structures are copied by hand into
 uPanelKernel.pas; at every start their sizes and places are checked
 against the kernel's C headers, and when one is wrong no display is
 driven at all ("display not found", with which).
