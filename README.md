@@ -9,6 +9,7 @@ manage it from another computer.
 | `server/` | `bookmanagerd` - the server. A console program, Free Pascal only. |
 | `admin/` | `BookManagerAdmin` - its window, on another computer. Lazarus (LCL). |
 | `common/` | what both use: the link's constants, the link site, sockets. |
+| `panel/` | `bookpanel` - the server's own screen and four buttons: a Raspberry Pi (Zero 2 W) with Pimoroni's Display HAT Mini or HyperPixel 4 (touch). Python. |
 | `notes/` | `Admin-protocol.md` - the calls the admin program makes. |
 
 The server speaks **the link** of [epubunum](https://github.com/WhisperBooks/Epubunum)
@@ -334,6 +335,24 @@ no harm. Where Avahi's client library cannot be had, `bookmanagerd
 
 Its own settings (its id, its key at the site, the tokens servers gave it)
 are in `BookManagerAdmin.ini` in the user's configuration folder.
+
+## The panel (Display HAT Mini, HyperPixel 4)
+
+`panel/` (delivery 49; the HyperPixel 4 from 50): a Raspberry Pi Zero 2 W
+with Pimoroni's Display HAT Mini - or HyperPixel 4, its four buttons
+drawn at the sides and touched - manages the server with four buttons - the code a reader asks
+the server for is SHOWN there (the screen wakes, the LED blinks blue),
+readers nearby are asked to pair and their code typed with the buttons,
+pairings listed and ended, the library looked through again, pairing by
+the code on or off, the server's state and log. On the server's own Pi it
+needs nothing (the command line's token, proved as the command line does);
+on another computer it is paired once by the admin token
+(`bookpanel --adopt`) and speaks link 2 as the admin program does.
+Which display it has is looked for at every start; with neither it ends
+with "display not found". `sudo sh panel/install.sh` installs it as a
+service. panel/README.md has the rest. Python 3 with Pillow, Pimoroni's
+st7789 driver (the HAT's display) and pygame (the HyperPixel, by SDL's
+KMS/DRM as fpcReader draws); the server is unchanged.
 
 ## Not built yet
 

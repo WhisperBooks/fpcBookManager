@@ -8,6 +8,17 @@ conventions); where this file is silent, that one applies.
 
 A headless BookManager in Free Pascal (`server/`, bookmanagerd) and its
 Lazarus admin program (`admin/`, BookManagerAdmin); `common/` is shared.
+`panel/` (delivery 49) is bookpanel: the server on a Pimoroni Display HAT
+Mini's screen and four buttons, or (50) a HyperPixel 4's, the buttons
+drawn and touched - PYTHON 3, the one part that is not Pascal
+(Pimoroni's display driver is Python): standard library, Pillow,
+Pimoroni's st7789 and pygame (Debian's) only. THE DISPLAY IS LOOKED FOR
+AT EVERY START (the owner 2026-12-11 02:51: "It must check which it has
+and if none of them must exit with a display not found error") - never
+the HAT's pins while the HyperPixel's overlay is set; the same rules otherwise (ASCII, a docstring
+on every class and function, no secret logged or printed). Its link 2 is
+linkclient.py's own, checked against the protocol's test vectors at
+every start: a change to the link's proofs is made there too.
 The server speaks epubunum's link (its notes/Link-protocol.md is the
 reference; the Delphi code there - demos/common/uLink.pas, uLinkSite.pas -
 is what these units were ported from) and the admin calls of
@@ -1516,4 +1527,79 @@ common/uVersion.pas (48).
 - The session handover above (READ THIS FIRST); the 12-02 one is
   history now.
 
-Last number used: 48
+Delivery 49 (on top of 48): THE PANEL - bookpanel on a Raspberry Pi Zero
+2 W with Pimoroni's Display HAT Mini (the owner 2026-12-11: "take the
+server and a Pi Zero 2W and one of these displays ... control the server
+via the 4 buttons"). Files: panel/ (new: bookpanel.py, linkclient.py,
+install.sh, README.md), README.md, CLAUDE.md, common/uVersion.pas (49).
+The server is unchanged.
+- Two ways in: LOCAL (same Pi, the server's user) by the command line's
+  token after /info?control proves the server, as uControl; REMOTE by
+  /admin/adopt (the admin token proved, never sent or kept), then link 2
+  - /info's proof bound to the address called, signed calls, body= on a
+  body. The server found by its announcements by id, or an address.
+- Screens: start (counts), Readers nearby -> Pair -> the code typed with
+  Up/Down, Paired devices -> End it (asked; never the panel's own),
+  Library -> Rescan, pairing by the code on/off, Server, Log. The code of
+  6a pops up (screen woken, LED blinking blue), Hide / Refuse; "X is
+  paired" when it was used. Buttons by place (A up, B down, X OK, Y back;
+  Y held = start), --flip turns them with the image.
+- Hardware: Pimoroni's st7789 for the display; buttons and LED by gpiod
+  lines (displayhatmini's RPi.GPIO edge events fail on recent kernels) -
+  read every 20 ms, no edges.
+- SEEN HERE (x86-64, bookmanagerd 48 built from this tree, --sim): both
+  ways in; adopt; a forgotten session proved again; codePairing off/on,
+  rescan, log; a fake reader (EpubReader announcements, /pair,
+  /pair/confirm) asked, a wrong code refused with its words, the right
+  one paired; that pairing ended; a 6a code shown, hidden, refused, and
+  used ("paired" toast); not paired; flipped. Every screen looked at.
+  `pip install st7789 pillow` in a venv: built and imported (gpiod 2.6).
+- NOT KNOWN UNTIL THE PI: the display itself (Pimoroni's driver as their
+  displayhatmini sets it up: SPI 0 CE1, DC 9, backlight 13, rotation 180),
+  which corner each button is in (Pimoroni's A/B left, X/Y right; else
+  "buttons" in panel.json), the LED's colours, install.sh on Raspberry Pi
+  OS (raspi-config, the groups, pip on the Zero 2 W - numpy and spidev
+  take a while).
+
+Delivery 50 (on top of 49): THE PANEL ON THE HYPERPIXEL 4 TOO (the owner
+02:51: "BookPanel should be able to connect to either display. It must
+check which it has and if none of them must exit with a display not
+found error"). Files: panel/bookpanel.py, panel/install.sh,
+panel/README.md, README.md, CLAUDE.md, common/uVersion.pas (50).
+- Detection, every start: HyperPixel 4 = "pimoroni,hyperpixel4" in the
+  device tree (an enabled node) AND a Goodix input device (the touch
+  chip answered: the board is there). Overlay without touch, or the
+  Square: not found, with why - and the HAT is then NOT probed (its pins
+  are DPI's). Display HAT Mini = /dev/spidev0.1, and the ST7789 pulses
+  its tearing signal on GPIO 25 after TEON (the schematic: LCD_TE via
+  RN2 to BCM 25; 60 Hz) - 3 rising edges in 0.3 s; none: every line and
+  SPI let go of. Neither: "display not found" and why, exit 3; a
+  HyperPixel another program has (fpcReader): exit 4. The unit has
+  RestartPreventExitStatus=3 4. `--display hat|hyperpixel` skips the
+  look (kept), for a board the look is wrong on.
+- HyperPixel: pygame with SDL_VIDEODRIVER=kmsdrm, full screen; the
+  screens drawn at scale 2 through Canvas (the same 320 x 240 coordinates,
+  fonts twice the size - sharp, not blown up) into 640 x 480, between
+  four 80 x 240 buttons at the sides (the HAT's places); the wide 800 x
+  480 turned onto the upright 480 x 800 panel (--rotate 90 / 270, as
+  fpcReader's), touches turned back (--touchrotate, "same"). A finger on
+  a button = that button held (repeats, Y held); a touch between them =
+  a tap: a list row chosen and opened, a code's digit chosen (again: +1).
+  Status at the top. Backlight: the first writable
+  /sys/class/backlight (install.sh writes fpcReader's udev rule), else
+  the screen black.
+- SEEN HERE: not-found on this machine (exit 3, both reasons); with fake
+  gpiod / st7789: HAT pulses -> found (TEON, TEOFF sent), none -> not
+  found and lines 25, 9, 13 and SPI released, --display hat -> no probe;
+  HyperPixel overlay without touch -> not found, no HAT pin touched;
+  Square -> not found; with pygame's dummy driver at 480 x 800: found,
+  a finger on the drawn Up -> "A" held, a tap -> (160, 120), the picture
+  turned 90 (looked at), backlight fallback black, set_mode failing ->
+  busy. --sim-display hyperpixel against the server: rows and digits
+  touched, a reader paired by touch alone. The HAT's screens unchanged.
+- NOT KNOWN UNTIL THE PI: the TE pulses on the real HAT (if the look says
+  no on a HAT that is there: --display hat, and say so); SDL's KMS/DRM
+  from pygame on the Zero (fpcReader's is seen); which way 90 turns it;
+  whether the touches land (touchrotate); the backlight's name.
+
+Last number used: 50
