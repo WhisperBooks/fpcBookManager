@@ -28,6 +28,11 @@ const
   { The exit codes: no display, a display another program has. }
   EXIT_NO_DISPLAY = 3;
   EXIT_DISPLAY_BUSY = 4;
+  { Just after the system started (s up), no display is looked for again
+    for this long (ms): its drivers may come after the service, which is
+    not started again after exit 3 (delivery 64). }
+  BOOT_UP_SECONDS = 120;
+  BOOT_WAIT_MS = 20000;
 
   USAGE =
     'bookpanel - bookmanagerd on a Display HAT Mini or a HyperPixel 4 (Free Pascal)' + LineEnding +
@@ -55,10 +60,11 @@ const
     '  --version';
 
 var
-  { Set by SIGTERM and SIGINT: the loop ends, the screen goes dark. }
+  { Set by SIGTERM, SIGINT, SIGHUP and SIGQUIT: the loop ends, the screen
+    goes dark. }
   GStop: Boolean = False;
 
-{ SIGTERM / SIGINT. }
+{ SIGTERM / SIGINT / SIGHUP / SIGQUIT. }
 procedure OnSignal(ASignal: cint); cdecl;
 begin
   GStop := True;
@@ -88,6 +94,43 @@ begin
     WriteLn(StdErr);
   end;
   Result := Trim(Result);
+end;
+
+{ How long the system has been up, s (-1 = not known). }
+function UpSeconds: Double;
+var
+  F: TextFile;
+  Line: string;
+  Sp: Integer;
+begin
+  Result := -1;
+  try
+    AssignFile(F, '/proc/uptime');
+    Reset(F);
+    try
+      ReadLn(F, Line);
+    finally
+      CloseFile(F);
+    end;
+    Sp := Pos(' ', Line);
+    if Sp > 0 then
+      SetLength(Line, Sp - 1);
+    Result := StrToFloatDef(Line, -1, DefaultFormatSettings);
+  except
+    Result := -1;
+  end;
+end;
+
+{ How many items the array AName of AObject has (0 = none, or not an
+  array). }
+function ArrCount(AObject: TJSONObject; const AName: string): Integer;
+var
+  V: TJSONData;
+begin
+  Result := 0;
+  V := AObject.Find(AName, jtArray);
+  if V <> nil then
+    Result := V.Count;
 end;
 
 { Whether AValue is one of AOk; says so when not. }
@@ -120,6 +163,8 @@ var
   Panel: TPanel;
   Act: SigActionRec;
   Code: Integer;
+  Started: QWord;
+  Waited: Boolean;
 
   { A kept option, from the command line to the state. }
   procedure Keep(const AOption, AName: string; AKind: Char);
@@ -311,7 +356,7 @@ begin
       try
         WriteLn(Format('%s (%s) at %s, %s - %d books, %d paired, %d readers heard, pairing by the code %s',
           [NameOf(St), JStr(St, 'version'), Client.Where, Kind, JInt(St, 'books', 0),
-          St.Get('paired', TJSONArray(nil)).Count, St.Get('readers', TJSONArray(nil)).Count,
+          ArrCount(St, 'paired'), ArrCount(St, 'readers'),
           BoolToStr(JBool(St, 'codePairing', False), 'on', 'off')]));
       finally
         St.Free;
@@ -331,6 +376,19 @@ begin
     Halt(0);
   end;
 
+  // the signals before the display is taken: one that comes while it is
+  // being set up ends the program through Close and the display's own
+  // ending (the HyperPixel's mode and backlight given back) - SIGHUP too, a
+  // dropped ssh session (delivery 64: it killed the panel without them)
+  FillChar(Act, SizeOf(Act), 0);
+  Act.sa_handler := SigActionHandler(@OnSignal);
+  FpSigAction(SIGTERM, @Act, nil);
+  FpSigAction(SIGINT, @Act, nil);
+  FpSigAction(SIGHUP, @Act, nil);
+  FpSigAction(SIGQUIT, @Act, nil);
+  FpSignal(SIGPIPE, SignalHandler(SIG_IGN));
+
+  Hw := nil;
   try
     if Sim then
     begin
@@ -352,7 +410,32 @@ begin
         WriteLn('bookpanel: the screen is in ', SimPng, '; keys a b x y (Y: Y held), q quits');
     end
     else
-      Hw := FindDisplay(Options);
+    begin
+      Started := GetTickCount64;
+      Waited := False;
+      repeat
+        try
+          Hw := FindDisplay(Options);
+        except
+          on E: ENoDisplay do
+          begin
+            // just after the system started: its drivers may not be there
+            // yet (the touch panel, spidev, DRM) - looked for again a while
+            if GStop or (UpSeconds < 0) or (UpSeconds > BOOT_UP_SECONDS) or
+              (GetTickCount64 - Started > BOOT_WAIT_MS) then
+              raise;
+            if not Waited then
+            begin
+              WriteLn('bookpanel: no display yet - the system has just started: looking again for up to ',
+                BOOT_WAIT_MS div 1000, ' s');
+              Flush(Output);
+            end;
+            Waited := True;
+            Sleep(2000);
+          end;
+        end;
+      until Hw <> nil;
+    end;
   except
     on E: ENoDisplay do
     begin
@@ -381,12 +464,6 @@ begin
       WriteLn('bookpanel ', PANEL_VERSION, ' (Free Pascal): ', Hw.Name, ', the server over the network');
     Flush(Output);
   end;
-
-  FillChar(Act, SizeOf(Act), 0);
-  Act.sa_handler := SigActionHandler(@OnSignal);
-  FpSigAction(SIGTERM, @Act, nil);
-  FpSigAction(SIGINT, @Act, nil);
-  FpSignal(SIGPIPE, SignalHandler(SIG_IGN));
 
   Code := 0;
   try

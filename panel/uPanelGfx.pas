@@ -77,6 +77,9 @@ type
     FGlyphs: TList;
     { Their code points, in FGlyphs' order. }
     FCodes: array of Cardinal;
+    { The glyphs of the first 256 code points, straight by code (nil = not
+      made yet; delivery 64: every glyph was looked for down the list). }
+    FLow: array[0..255] of TGlyph;
     { The glyph of ACode (made once). }
     function Glyph(ACode: Cardinal): TGlyph;
   public
@@ -525,9 +528,12 @@ var
   Slot: PFT_GlyphSlot;
   Row: PByte;
 begin
-  for I := 0 to High(FCodes) do
-    if FCodes[I] = ACode then
-      Exit(TGlyph(FGlyphs[I]));
+  if (ACode <= High(FLow)) and (FLow[ACode] <> nil) then
+    Exit(FLow[ACode]);
+  if ACode > High(FLow) then
+    for I := 0 to High(FCodes) do
+      if FCodes[I] = ACode then
+        Exit(TGlyph(FGlyphs[I]));
   Result := TGlyph.Create;
   Index := FT_Get_Char_Index(FFace, ACode);
   if (Index = 0) and (ACode <> Ord('?')) then
@@ -548,9 +554,12 @@ begin
         Result.A[R * Result.W + C] := Row[C];
     end;
   end;
+  // (in the list either way: freed from there)
   FGlyphs.Add(Result);
   SetLength(FCodes, Length(FCodes) + 1);
   FCodes[High(FCodes)] := ACode;
+  if ACode <= High(FLow) then
+    FLow[ACode] := Result;
 end;
 
 function TPanelFont.Width(const AText: string): Double;

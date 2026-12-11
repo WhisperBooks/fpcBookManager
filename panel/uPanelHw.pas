@@ -1779,7 +1779,7 @@ function FindDisplay(const AOptions: TDisplayOptions): TPanelDisplay;
 var
   Why, Compat: TStringList;
   Want, Base, KCheck, Busy: string;
-  DpiPins: Boolean;
+  DpiPins, HpSet, HpSquare: Boolean;
 begin
   Result := nil;
   Want := AOptions.Display;
@@ -1802,11 +1802,15 @@ begin
         Compatibles(Base, Compat, 0);
         Break;
       end;
+    // whatever was asked for: a HyperPixel's overlay has the HAT's pins
+    // (delivery 64 - "--display hat", which is kept, drove them before)
+    HpSet := Compat.IndexOf('pimoroni,hyperpixel4') >= 0;
+    HpSquare := Compat.IndexOf('pimoroni,hyperpixel4square') >= 0;
+    DpiPins := HpSet or HpSquare;
     if (Want = 'auto') or (Want = 'hyperpixel') then
     begin
-      if (Compat.IndexOf('pimoroni,hyperpixel4') >= 0) or (Want = 'hyperpixel') then
+      if HpSet or (Want = 'hyperpixel') then
       begin
-        DpiPins := True;
         if (Pos('goodix', InputNames) > 0) or (Want = 'hyperpixel') then
           try
             Exit(THyperPixel.Create(AOptions.Rotate, AOptions.TouchRotate));
@@ -1829,17 +1833,19 @@ begin
           Why.Add('a HyperPixel 4 is set up (dtoverlay=vc4-kms-dpi-hyperpixel4) but its touch panel does not ' +
             'answer: the board is not on, or it is the one without touch');
       end
-      else if Compat.IndexOf('pimoroni,hyperpixel4square') >= 0 then
-      begin
-        DpiPins := True;
-        Why.Add('a HyperPixel 4 Square is set up: bookpanel draws for the 800 x 480 one only');
-      end
+      else if HpSquare then
+        Why.Add('a HyperPixel 4 Square is set up: bookpanel draws for the 800 x 480 one only')
       else
         Why.Add('no HyperPixel 4: its overlay is not in the device tree (dtoverlay=vc4-kms-dpi-hyperpixel4 in ' +
           '/boot/firmware/config.txt)');
     end;
-    // (never the HAT's pins while a HyperPixel's overlay has them)
-    if ((Want = 'auto') or (Want = 'hat')) and not DpiPins then
+    // (never the HAT's pins while a HyperPixel's overlay has them - not even
+    // when the HAT is named)
+    if (Want = 'hat') and DpiPins then
+      Why.Add('no Display HAT Mini: --display hat is set, but a HyperPixel 4''s overlay is in the device tree ' +
+        'and has the HAT''s pins - they are never driven while it is there (bookpanel --display auto, or the ' +
+        'overlay taken out of config.txt)')
+    else if ((Want = 'auto') or (Want = 'hat')) and not DpiPins then
     begin
       if not FileExists('/dev/spidev0.1') then
         Why.Add('no Display HAT Mini: SPI is off (/dev/spidev0.1 is not there - sudo raspi-config nonint do_spi 0, ' +

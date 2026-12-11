@@ -21,7 +21,7 @@ uses
 
 const
   { The panel's version: the build of the repository it came with. }
-  PANEL_VERSION = '0.0.59';
+  PANEL_VERSION = '0.0.64';
 
 type
   TPanel = class;
@@ -130,7 +130,10 @@ type
       use an older one). }
     FClient: TPanelClient;
     FClients: TObjectList;
-    FStateAge: LongInt;
+    { The state file as last read (FileStamp). }
+    FStateStamp: string;
+    { Looks at the server's state that failed one after another. }
+    FFailures: Integer;
     FWorker: TWorker;
     { Screens taken off, freed at the next turn of the loop (a screen's own
       Press may take it off). }
@@ -154,7 +157,19 @@ type
     procedure Poll;
     procedure Done(AJob: TPanelJob);
     procedure TakeStatus(AStatus: TJSONObject);
-    procedure NoteError(AJob: TPanelJob);
+    { A look at the server's state failed: counted; the offline screen
+      after FAILS_OFFLINE in a row (delivery 64: the first one replaced
+      every screen, and an HTTP error left the old state up, unsaid). }
+    procedure PollFailed(AJob: TPanelJob);
+    { The offline screen on top of the screens there (they stay: back
+      when the server is), AWhy said on it. }
+    procedure GoOffline(const AWhy: string; ANotPaired: Boolean);
+    { The offline screens taken off. }
+    procedure DropOffline;
+    { The topmost screen of AClass taken off (not the start). }
+    procedure DropTop(AClass: TClass);
+    { The status line's words for a state not fresh ('' = it is). }
+    function StaleText: string;
     procedure CheckCode;
     procedure ReadButtons;
     procedure DoRole(ARole: TRole);
@@ -163,7 +178,6 @@ type
     function Hint(C: TPanelCanvas; ARole: TRole; const AWords: string; Y: Double; ARight: Boolean): Double;
     procedure StatusLine(C: TPanelCanvas; ALeft, ARight, Y: Double);
     procedure DrawBusy(C: TPanelCanvas);
-    procedure ReplaceStack(AScreens: array of TScreen);
     function RoleOf(ALetter: Char; out ARole: TRole): Boolean;
   public
     { The screens' fonts and scale. }
@@ -245,6 +259,17 @@ const
   TOAST_SECONDS = 3.0;
   { A row of a list. }
   ROW = 26;
+  { How long a check of the join code may take, ms; how long after one
+    that did not work the next waits, s (delivery 64). }
+  CHECK_TIMEOUT = 8000;
+  CHECK_AFTER_FAIL = 15.0;
+  { The server's state this old (s, no call of the user's on its way):
+    said in the status line. }
+  STALE_SECONDS = 12.0;
+  { Looks at the server's state that fail one after another before the
+    offline screen is shown (one is shown at once while nothing has come
+    yet; not paired at once too). }
+  FAILS_OFFLINE = 3;
   { The link site as shown (its calls are the server's). }
   SITE_SHOWN = 'link.epubunum.com';
   { A QR code's light: white, not the text's grey. }
@@ -510,10 +535,13 @@ begin
 end;
 
 type
-  { A row of a list: its words, its value, the value's colour. }
+  { A row of a list: its words, its value, the value's colour; what it is
+    ('' = only its place), so the row chosen stays chosen when rows come
+    and go above it. }
   TRow = record
     Lbl, Value: string;
     Colour: TRgb;
+    Key: string;
   end;
   TRows = array of TRow;
 
@@ -525,12 +553,13 @@ type
   end;
   TTextLines = array of TTextLine;
 
-{ A row. }
-function Row_(const ALbl, AValue: string; const AColour: TRgb): TRow;
+{ A row (AKey: what it is). }
+function Row_(const ALbl, AValue: string; const AColour: TRgb; const AKey: string = ''): TRow;
 begin
   Result.Lbl := ALbl;
   Result.Value := AValue;
   Result.Colour := AColour;
+  Result.Key := AKey;
 end;
 
 { A line. }
@@ -562,6 +591,15 @@ type
     { Where the rows were drawn, for a touch. }
     FTop: Double;
     FShown: Integer;
+    { The key of the row chosen ('' = none known): Sel follows it. }
+    FSelKey: string;
+  protected
+    { Sel moved to the row of the key chosen, when it is still there
+      (delivery 64: rows coming and going above it moved the choice onto
+      another row - OK then did that one). }
+    procedure Follow(const ARows: TRows);
+    { The key of the row now chosen kept. }
+    procedure Remember(const ARows: TRows);
   public
     { The row chosen, the first shown. }
     Sel, First: Integer;
@@ -599,11 +637,34 @@ procedure TListScreen.Open(APanel: TPanel; AIndex: Integer);
 begin
 end;
 
+procedure TListScreen.Follow(const ARows: TRows);
+var
+  I: Integer;
+begin
+  if FSelKey = '' then
+    Exit;
+  for I := 0 to High(ARows) do
+    if ARows[I].Key = FSelKey then
+    begin
+      Sel := I;
+      Exit;
+    end;
+end;
+
+procedure TListScreen.Remember(const ARows: TRows);
+begin
+  if (Sel >= 0) and (Sel <= High(ARows)) then
+    FSelKey := ARows[Sel].Key;
+end;
+
 function TListScreen.Hints(APanel: TPanel): THints;
 var
   N: Integer;
+  RS: TRows;
 begin
-  N := Length(Rows(APanel));
+  RS := Rows(APanel);
+  Follow(RS);
+  N := Length(RS);
   Result := H('', '', '', 'Back');
   if N > 1 then
   begin
@@ -617,12 +678,21 @@ end;
 procedure TListScreen.Press(APanel: TPanel; ARole: TRole);
 var
   N: Integer;
+  RS: TRows;
 begin
-  N := Length(Rows(APanel));
+  RS := Rows(APanel);
+  Follow(RS);
+  N := Length(RS);
   if (ARole = roUp) and (N > 0) then
-    Sel := (Sel + N - 1) mod N
+  begin
+    Sel := (Sel + N - 1) mod N;
+    Remember(RS);
+  end
   else if (ARole = roDown) and (N > 0) then
-    Sel := (Sel + 1) mod N
+  begin
+    Sel := (Sel + 1) mod N;
+    Remember(RS);
+  end
   else if (ARole = roOk) and (N > 0) then
     Open(APanel, Min(Sel, N - 1))
   else
@@ -632,13 +702,16 @@ end;
 procedure TListScreen.Tap(APanel: TPanel; X, Y: Double);
 var
   I: Integer;
+  RS: TRows;
 begin
   if (FTop < 0) or (Y < FTop) then
     Exit;
+  RS := Rows(APanel);
   I := First + Trunc((Y - FTop) / ROW);
-  if (I >= First) and (I < Min(Length(Rows(APanel)), First + FShown)) then
+  if (I >= First) and (I < Min(Length(RS), First + FShown)) then
   begin
     Sel := I;
+    Remember(RS);
     Open(APanel, I);
   end;
 end;
@@ -667,7 +740,10 @@ begin
     end;
     Exit;
   end;
-  Sel := Min(Sel, High(RS));
+  Follow(RS);
+  Sel := Max(0, Min(Sel, High(RS)));
+  // (the row chosen gone: the one now in its place is the one chosen)
+  Remember(RS);
   Shown := Max(1, Trunc((ABottom - ATop) / ROW));
   if Sel < First then
     First := Sel;
@@ -1173,7 +1249,7 @@ begin
       V := 'paired'
     else
       V := '';
-    AddRow(Result, Row_(N, V, C_GREEN));
+    AddRow(Result, Row_(N, V, C_GREEN, 'reader:' + JStr(R, 'id')));
   end;
 end;
 
@@ -1357,7 +1433,7 @@ begin
       Colour := C_ACCENT
     else
       Colour := C_DIM;
-    AddRow(Result, Row_(N, V, Colour));
+    AddRow(Result, Row_(N, V, Colour, 'pairing:' + JStr(P, 'id')));
   end;
 end;
 
@@ -1451,12 +1527,14 @@ type
     { The QR code of the site's url with the code in it; whether made. }
     FQr: TQrCode;
     FHasQr: Boolean;
-    { When the code runs out, how often the site is asked, when it was. }
-    FUntil, FInterval, FAsked: Double;
+    { When the code runs out, how often the site is asked. }
+    FUntil, FInterval: Double;
   public
-    { A check is on its way; why the last one did not work ('' = it did). }
+    { A check is on its way; why the last one did not work ('' = it did);
+      when the last was asked or answered (the next waits from then). }
     Checking: Boolean;
     Why: string;
+    Asked: Double;
     { From /admin/site/code's answer. }
     constructor Create(AAnswer: TJSONObject);
     function Title(APanel: TPanel): string; override;
@@ -1598,7 +1676,7 @@ begin
   FHasQr := (Url <> '') and QrEncode(Url, FQr);
   FUntil := Monotonic + JInt(AAnswer, 'expiresIn', 600);
   FInterval := Max(2, JInt(AAnswer, 'interval', 5));
-  FAsked := Monotonic;
+  Asked := Monotonic;
 end;
 
 function TJoinScreen.Title(APanel: TPanel): string;
@@ -1633,6 +1711,7 @@ end;
 procedure TJoinScreen.Update(APanel: TPanel);
 var
   Job: TPanelJob;
+  Wait: Double;
 begin
   if JBool(JObj(APanel.Status, 'site'), 'claimed', False) then
   begin
@@ -1645,12 +1724,21 @@ begin
     APanel.FlashGreen;
     Exit;
   end;
-  if Checking or Expired or (APanel.Top <> Self) or (Monotonic - FAsked < FInterval) then
+  // after a check that did not work, a longer wait: the site is slow or
+  // not reached, and the server's state waits behind each check
+  if Why = '' then
+    Wait := FInterval
+  else
+    Wait := Max(FInterval, CHECK_AFTER_FAIL);
+  if Checking or Expired or (APanel.Top <> Self) or (Monotonic - Asked < Wait) then
     Exit;
-  FAsked := Monotonic;
+  Asked := Monotonic;
   Checking := True;
   Job := TPanelJob.Create('POST', '/admin/site/check', jaSiteCheck);
-  Job.Timeout := ADMIN_TIMEOUT_SITE;
+  // (not ADMIN_TIMEOUT_SITE's 60 s: the calls go one at a time, and the
+  // state every 2 s waited behind a check of a site not reached - the
+  // panel stood still; a check given up is asked again, delivery 64)
+  Job.Timeout := CHECK_TIMEOUT;
   APanel.Background(Job);
 end;
 
@@ -1701,9 +1789,11 @@ begin
   Q := Pos('-', FCode);
   if Q > 0 then
   begin
+    // (6 px closer than build 59's: the line of why under the time left
+    // was cut by the HAT's bottom row)
     C.Text(TX, Ty, Copy(FCode, 1, Q - 1), APanel.Fonts.Digit, Colour);
-    C.Text(TX, Ty + 40, Copy(FCode, Q + 1, MaxInt), APanel.Fonts.Digit, Colour);
-    Ty := Ty + 84;
+    C.Text(TX, Ty + 38, Copy(FCode, Q + 1, MaxInt), APanel.Fonts.Digit, Colour);
+    Ty := Ty + 78;
   end
   else
   begin
@@ -1733,9 +1823,14 @@ type
     LogLines: TStringList;
     Next: Int64;
     Serial: Integer;
+    { LogLines changed since they were last wrapped. }
+    Changed: Boolean;
   private
     FBack, FCount, FShown: Integer;
     FAsked: Double;
+    { LogLines wrapped to the screen's width, as last drawn (delivery 64:
+      all 300 were wrapped again at every picture). }
+    FWrapped: TStringList;
   public
     constructor Create(ASerial: Integer);
     destructor Destroy; override;
@@ -1750,12 +1845,15 @@ constructor TLogScreen.Create(ASerial: Integer);
 begin
   inherited Create;
   LogLines := TStringList.Create;
+  FWrapped := TStringList.Create;
+  Changed := True;
   Serial := ASerial;
   FShown := 1;
 end;
 
 destructor TLogScreen.Destroy;
 begin
+  FWrapped.Free;
   LogLines.Free;
   inherited Destroy;
 end;
@@ -1802,8 +1900,11 @@ var
   I, Ends: Integer;
   Y: Double;
 begin
-  Wrapped := TStringList.Create;
-  try
+  Wrapped := FWrapped;
+  if Changed then
+  begin
+    Changed := False;
+    Wrapped.Clear;
     for Line in LogLines do
     begin
       // "2026-12-11 02:34:00  admin: ..." -> "02:34:00 admin: ..."
@@ -1817,19 +1918,17 @@ begin
         L.Free;
       end;
     end;
-    FCount := Wrapped.Count;
-    FShown := Max(1, Trunc((ABottom - ATop) / 13));
-    Ends := Max(0, Wrapped.Count - FBack);
-    Y := ATop;
-    if Wrapped.Count = 0 then
-      C.Text(8, Y, '(asking...)', APanel.Fonts.Mono, C_DIM);
-    for I := Max(0, Ends - FShown) to Ends - 1 do
-    begin
-      C.Text(8, Y, Wrapped[I], APanel.Fonts.Mono, C_TEXT);
-      Y := Y + 13;
-    end;
-  finally
-    Wrapped.Free;
+  end;
+  FCount := Wrapped.Count;
+  FShown := Max(1, Trunc((ABottom - ATop) / 13));
+  Ends := Max(0, Wrapped.Count - FBack);
+  Y := ATop;
+  if Wrapped.Count = 0 then
+    C.Text(8, Y, '(asking...)', APanel.Fonts.Mono, C_DIM);
+  for I := Max(0, Ends - FShown) to Ends - 1 do
+  begin
+    C.Text(8, Y, Wrapped[I], APanel.Fonts.Mono, C_TEXT);
+    Y := Y + 13;
   end;
 end;
 
@@ -1957,7 +2056,7 @@ begin
           N := JStr(JObj(S, 'pairing'), 'name');
           if N = '' then
             N := 'a reader';
-          AddRow(Result, Row_('Code for ' + N, 'show', C_AMBER));
+          AddRow(Result, Row_('Code for ' + N, 'show', C_AMBER, 'code'));
         end;
       hkReaders:
         begin
@@ -1966,10 +2065,10 @@ begin
             Colour := C_ACCENT
           else
             Colour := C_DIM;
-          AddRow(Result, Row_('Readers asking to pair', IntToStr(Readers), Colour));
+          AddRow(Result, Row_('Readers asking to pair', IntToStr(Readers), Colour, 'readers'));
         end;
-      hkPaired: AddRow(Result, Row_('Paired devices', IntToStr(JCount(S, 'paired')), C_DIM));
-      hkLibrary: AddRow(Result, Row_('Library', JNum(S, 'books') + ' books', C_DIM));
+      hkPaired: AddRow(Result, Row_('Paired devices', IntToStr(JCount(S, 'paired')), C_DIM, 'paired'));
+      hkLibrary: AddRow(Result, Row_('Library', JNum(S, 'books') + ' books', C_DIM, 'library'));
       hkCodePairing:
         begin
           V := nil;
@@ -1985,10 +2084,10 @@ begin
             Colour := C_GREEN
           else
             Colour := C_AMBER;
-          AddRow(Result, Row_('Pairing by the code', CP, Colour));
+          AddRow(Result, Row_('Pairing by the code', CP, Colour, 'codepairing'));
         end;
-      hkServer: AddRow(Result, Row_('Server', JStr(S, 'version'), C_DIM));
-      hkLog: AddRow(Result, Row_('Log', '', C_DIM));
+      hkServer: AddRow(Result, Row_('Server', JStr(S, 'version'), C_DIM, 'server'));
+      hkLog: AddRow(Result, Row_('Log', '', C_DIM, 'log'));
     end;
 end;
 
@@ -2121,7 +2220,7 @@ procedure TPanel.MakeClient;
 var
   Kind, Own: string;
 begin
-  FStateAge := FileAge(FState.Path);
+  FStateStamp := FileStamp(FState.Path);
   FClient := MakePanelClient(FState, FSettings, Kind, Own);
   FClients.Add(FClient);
   ClientKind := Kind;
@@ -2130,15 +2229,22 @@ end;
 
 procedure TPanel.ReloadState;
 var
-  Age: LongInt;
+  Stamp: string;
   Fresh: TPanelState;
 begin
-  Age := FileAge(FState.Path);
-  if (Age = -1) or (Age = FStateAge) then
+  Stamp := FileStamp(FState.Path);
+  if (Stamp = '') or (Stamp = FStateStamp) then
     Exit;
-  // another bookpanel (--adopt, --server) changed it: read again
-  Fresh := TPanelState.Create(FState.Path);
+  // another bookpanel (--adopt, --server) changed it: read again - only
+  // read (nothing written or moved from here), and not taken when it is
+  // not JSON (the pairing kept)
+  Fresh := TPanelState.Create(FState.Path, True);
   try
+    if not Fresh.Loaded then
+    begin
+      FStateStamp := Stamp;
+      Exit;
+    end;
     FState.SetText('server', Fresh.Text('server'));
     if Fresh.Text('serverId') <> '' then
       FState.SetText('serverId', Fresh.Text('serverId'))
@@ -2189,16 +2295,78 @@ begin
   Dirty := True;
 end;
 
-procedure TPanel.ReplaceStack(AScreens: array of TScreen);
+procedure TPanel.DropTop(AClass: TClass);
 var
-  I: Integer;
+  K: Integer;
 begin
-  for I := 0 to Stack.Count - 1 do
-    FDead.Add(TObject(Stack[I]));
-  Stack.Clear;
-  for I := 0 to High(AScreens) do
-    Stack.Add(AScreens[I]);
+  for K := Stack.Count - 1 downto 1 do
+    if TObject(Stack[K]) is AClass then
+    begin
+      FDead.Add(TObject(Stack[K]));
+      Stack.Delete(K);
+      Dirty := True;
+      Exit;
+    end;
+end;
+
+procedure TPanel.DropOffline;
+var
+  K: Integer;
+begin
+  for K := Stack.Count - 1 downto 1 do
+    if TObject(Stack[K]) is TOfflineScreen then
+    begin
+      FDead.Add(TObject(Stack[K]));
+      Stack.Delete(K);
+    end;
   Dirty := True;
+end;
+
+procedure TPanel.GoOffline(const AWhy: string; ANotPaired: Boolean);
+begin
+  Error := AWhy;
+  if Error = '' then
+    Error := 'no answer';
+  NotPaired := ANotPaired;
+  if not (Top is TOfflineScreen) then
+    Push(TOfflineScreen.Create);
+  Dirty := True;
+end;
+
+procedure TPanel.PollFailed(AJob: TPanelJob);
+var
+  Why: string;
+begin
+  Inc(FFailures);
+  if AJob.Status = 0 then
+    Why := AJob.Why
+  else if AJob.Why = '' then
+    Why := Format('the server answered %d', [AJob.Status])
+  else
+    Why := Format('the server answered %d: %s', [AJob.Status, AJob.Why]);
+  // at once while nothing has come yet, or while it is shown already (the
+  // reason kept fresh); else after a few in a row - one lost on WiFi does
+  // not take the screens away
+  if (Status = nil) or (Error <> '') or NotPaired or (FFailures >= FAILS_OFFLINE) then
+  begin
+    GoOffline(Why, False);
+    NextPoll := Monotonic + RETRY_SECONDS;
+  end;
+  Dirty := True;
+end;
+
+function TPanel.StaleText: string;
+var
+  Age: Double;
+begin
+  Result := '';
+  if (Status = nil) or (Busy <> '') or (Error <> '') or NotPaired then
+    Exit;
+  Age := Monotonic - StatusAt;
+  if FFailures > 0 then
+    Result := 'no answer - asking again'
+  else if Age > STALE_SECONDS then
+    Result := Format('no answer for %d s', [Trunc(Age)]);
 end;
 
 procedure TPanel.Home;
@@ -2298,18 +2466,21 @@ begin
   Dirty := True;
   if AJob.Action = jaPoll then
   begin
+    // (PollFailed waits longer once the offline screen is up)
     FPolling := False;
-    if AJob.Failed then
-      NextPoll := Monotonic + RETRY_SECONDS
-    else
-      NextPoll := Monotonic + POLL_SECONDS;
+    NextPoll := Monotonic + POLL_SECONDS;
   end;
   if AJob.Action = jaSiteCheck then
     for I := 0 to Stack.Count - 1 do
       if TObject(Stack[I]) is TJoinScreen then
       begin
         TJoinScreen(Stack[I]).Checking := False;
-        if AJob.Failed then
+        TJoinScreen(Stack[I]).Asked := Monotonic;
+        if AJob.Failed and (AJob.Status = 0) then
+          // (given up: the site slow - the server itself not reached is the
+          // poll's to say)
+          TJoinScreen(Stack[I]).Why := 'site slow - retrying'
+        else if AJob.Failed then
           TJoinScreen(Stack[I]).Why := AJob.Why
         else
           TJoinScreen(Stack[I]).Why := '';
@@ -2319,10 +2490,16 @@ begin
     if AJob.Action = jaSiteCheck then
       // asked again at the next turn; the join screen shows why
       Exit;
-    if AJob.Action in [jaPoll, jaLog] then
-      NoteError(AJob)
-    else if AJob.NotPaired then
-      NoteError(AJob)
+    if AJob.NotPaired then
+    begin
+      GoOffline(AJob.Why, True);
+      NextPoll := Monotonic + RETRY_SECONDS;
+    end
+    else if AJob.Action = jaPoll then
+      PollFailed(AJob)
+    else if AJob.Action = jaLog then
+      // (whether the server is reached is the poll's to say; the log
+      // screen asks again)
     else if AJob.FailTitle <> '' then
       Message(AJob.FailTitle, AJob.Why)
     else
@@ -2344,6 +2521,8 @@ begin
               Log.LogLines.Add(Lines.Strings[K]);
         while Log.LogLines.Count > 300 do
           Log.LogLines.Delete(0);
+        if (Lines <> nil) and (Lines.Count > 0) then
+          Log.Changed := True;
         Log.Next := JInt(AJob.Answer, 'next', Log.Next);
       end;
     end;
@@ -2360,13 +2539,15 @@ begin
     jaCodeEntry: Push(TCodeEntryScreen.Create(AJob.A1, AJob.A2));
     jaReaderPaired:
       begin
-        Pop;
+        // the code typed taken off - not whatever is on top now (the state
+        // in this answer may have put a code screen there)
+        DropTop(TCodeEntryScreen);
         Toast(AJob.A2 + ' is paired', C_GREEN);
         FlashGreen;
       end;
     jaUnpaired:
       begin
-        Pop;
+        DropTop(TPairingScreen);
         Toast(AJob.A2 + ' is no longer paired', C_TEXT);
       end;
     jaRefused: Toast('Refused', C_TEXT);
@@ -2388,12 +2569,13 @@ begin
   Status.Free;
   Status := AStatus;
   StatusAt := Monotonic;
+  FFailures := 0;
   if (Error <> '') or NotPaired then
   begin
+    // back to the screens that were there
     Error := '';
     NotPaired := False;
-    if Top is TOfflineScreen then
-      ReplaceStack([THomeScreen.Create]);
+    DropOffline;
   end;
   CheckCode;
   Copy_ := TFPList.Create;
@@ -2404,22 +2586,6 @@ begin
   finally
     Copy_.Free;
   end;
-  Dirty := True;
-end;
-
-procedure TPanel.NoteError(AJob: TPanelJob);
-begin
-  if AJob.NotPaired then
-  begin
-    NotPaired := True;
-    Error := AJob.Why;
-  end
-  else if AJob.Status = 0 then
-    Error := AJob.Why
-  else
-    Exit;
-  if not (Top is TOfflineScreen) then
-    ReplaceStack([THomeScreen.Create, TOfflineScreen.Create]);
   Dirty := True;
 end;
 
@@ -2638,6 +2804,11 @@ begin
       Text := 'not reached';
     Colour := C_RED;
   end
+  else if StaleText <> '' then
+  begin
+    Text := StaleText;
+    Colour := C_AMBER;
+  end
   else if (JObj(Status, 'pairing') <> nil) and not (Top is TCodeScreen) then
   begin
     Text := 'a code is waiting';
@@ -2763,15 +2934,19 @@ begin
     until Job = nil;
     if (Now_ >= NextPoll) and (Busy = '') then
       Poll;
-    if FScreenOn and (FSleepAfter > 0) and (Now_ - FLastInput > FSleepAfter) and (JObj(Status, 'pairing') = nil) and
-      not (Top is TJoinScreen) then
+    // (a code in a state that is not fresh keeps it awake no longer)
+    if FScreenOn and (FSleepAfter > 0) and (Now_ - FLastInput > FSleepAfter) and
+      ((JObj(Status, 'pairing') = nil) or (Error <> '') or NotPaired) and not (Top is TJoinScreen) then
       SleepScreen;
     // what changes with time: the code's seconds, the busy mark, a toast
     Tick := Trunc(Now_ * 4);
     if Tick <> LastTick then
     begin
       LastTick := Tick;
-      if (Busy <> '') or (Top is TCodeScreen) or (FToastText <> '') then
+      // (the join code's minutes and the age of a state not fresh too -
+      // delivery 64; an unchanged picture is not sent again)
+      if (Busy <> '') or (Top is TCodeScreen) or (Top is TJoinScreen) or (FToastText <> '') or
+        (StaleText <> '') then
         Dirty := True;
       if (FToastText <> '') and (Now_ >= FToastUntil) then
         FToastText := '';

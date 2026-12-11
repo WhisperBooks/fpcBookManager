@@ -33,9 +33,15 @@ type
     { Where it is kept, and its values. }
     FPath: string;
     FData: TJSONObject;
+    { Whether the file was there and read as JSON. }
+    FLoaded: Boolean;
   public
-    { The state at APath (read when it is there; an install id made once). }
-    constructor Create(const APath: string);
+    { The state at APath (read when it is there; an install id made once).
+      A file that is there but is not JSON is kept as APath.broken, said
+      on stderr, and the state starts empty (delivery 64: it was written
+      over). AReadOnly: only read - nothing written, nothing moved, no id
+      made (another bookpanel's changes looked at). }
+    constructor Create(const APath: string; AReadOnly: Boolean = False);
     { Lets it go. }
     destructor Destroy; override;
     { This panel's install id. }
@@ -54,10 +60,14 @@ type
     procedure SetBool(const AName: string; AValue: Boolean);
     { A value taken away. }
     procedure Erase(const AName: string);
-    { Written, mode 600. Raises when it cannot be. }
+    { Written, mode 600, flushed to the card before it replaces the old
+      file (a power cut leaves the old or the new, never an empty one).
+      Raises when it cannot be. }
     procedure Save;
     { Where it is kept. }
     property Path: string read FPath;
+    { Whether the file was there and read as JSON. }
+    property Loaded: Boolean read FLoaded;
   end;
 
   { A way to the server. Call and Where may be used from two threads: Call
@@ -143,11 +153,16 @@ function PanelClientName: string;
 function MakePanelClient(AState: TPanelState; const ASettings: string; out AKind, AOwnId: string): TPanelClient;
 { ~/.config (or $XDG_CONFIG_HOME) + ARest. }
 function ConfigPath(const ARest: string): string;
+{ What changes when the file at APath is written again ('' = not there):
+  its inode, time to the nanosecond and size - a rename over it is a new
+  inode, so two writes in one second are told apart (FileAge is whole
+  seconds). }
+function FileStamp(const APath: string): string;
 
 implementation
 
 uses
-  BaseUnix, Math, fphttpclient, uLinkCommon, uNet;
+  BaseUnix, Unix, Math, fphttpclient, ssockets, uLinkCommon, uNet;
 
 function PanelClientName: string;
 var
@@ -206,19 +221,54 @@ begin
   end;
 end;
 
-constructor TPanelState.Create(const APath: string);
+function FileStamp(const APath: string): string;
+var
+  St: TStat;
+begin
+  St := Default(TStat);
+  if FpStat(APath, St) <> 0 then
+    Exit('');
+  Result := Format('%d.%d.%d.%d', [Int64(St.st_ino), Int64(St.st_mtime), Int64(St.st_mtime_nsec),
+    Int64(St.st_size)]);
+end;
+
+constructor TPanelState.Create(const APath: string; AReadOnly: Boolean);
+var
+  Unreadable: Boolean;
 begin
   inherited Create;
   FPath := APath;
   FData := nil;
+  Unreadable := False;
   if FileExists(APath) then
+  begin
     try
       FData := ParseJsonObject(ReadTextFile(APath));
     except
+      // (not read at all - its permissions: left as it is, and Save will say)
+      Unreadable := True;
       FData := nil;
     end;
+    FLoaded := FData <> nil;
+    if not FLoaded and not Unreadable and not AReadOnly then
+    begin
+      // never written over: the pairing in it may be wanted back
+      if FpRename(APath, APath + '.broken') = 0 then
+      begin
+        // (it may hold the pairing's token: its owner's only)
+        FpChmod(APath + '.broken', &600);
+        WriteLn(StdErr, Format('bookpanel: %s is not JSON - kept as %s.broken; the panel starts unpaired ' +
+          '(bookpanel --adopt again)', [APath, APath]));
+      end
+      else
+        WriteLn(StdErr, Format('bookpanel: %s is not JSON and cannot be moved aside (error %d)',
+          [APath, fpGetErrno]));
+    end;
+  end;
   if FData = nil then
     FData := TJSONObject.Create;
+  if AReadOnly then
+    Exit;
   if CleanId(JStr(FData, 'clientId')) = '' then
   begin
     FData.Strings['clientId'] := NewLinkId;
@@ -285,10 +335,11 @@ end;
 
 procedure TPanelState.Save;
 var
-  Temp, Body: string;
-  Fd: cint;
+  Temp, Body, Dir: string;
+  Fd, DirFd: cint;
 begin
-  ForceDirectories(ExtractFileDir(FPath));
+  Dir := ExtractFileDir(FPath);
+  ForceDirectories(Dir);
   Temp := FPath + '.new';
   Body := FData.FormatJSON + LineEnding;
   Fd := FpOpen(Temp, O_WRONLY or O_CREAT or O_TRUNC, &600);
@@ -297,6 +348,10 @@ begin
   try
     if FpWrite(Fd, Body[1], Length(Body)) <> Length(Body) then
       raise Exception.CreateFmt('cannot write %s (error %d)', [Temp, fpGetErrno]);
+    // on the card before the rename makes it the file (delivery 64: a power
+    // cut could leave an empty file, and the pairing was gone)
+    if FpFsync(Fd) <> 0 then
+      raise Exception.CreateFmt('cannot write %s (error %d)', [Temp, fpGetErrno]);
   finally
     FpClose(Fd);
   end;
@@ -304,6 +359,15 @@ begin
   FpChmod(Temp, &600);
   if FpRename(Temp, FPath) <> 0 then
     raise Exception.CreateFmt('cannot write %s (error %d)', [FPath, fpGetErrno]);
+  // the rename itself on the card too (the folder's entry)
+  if Dir = '' then
+    Dir := '.';
+  DirFd := FpOpen(Dir, O_RDONLY);
+  if DirFd >= 0 then
+  begin
+    FpFsync(DirFd);
+    FpClose(DirFd);
+  end;
 end;
 
 { ------------------------------------------------------------ TPanelClient }
@@ -498,7 +562,13 @@ begin
         FLock.Enter;
         FPort := 0;
         FLock.Leave;
-        if Attempt = 2 then
+        // found and proved again, and sent again - only when nothing went
+        // out (no connection), or it only asks (GET): a POST that may have
+        // reached the server is not made twice (delivery 64: a site check
+        // given up was sent again - twice the wait, and twice the site's
+        // call; a reader's code or a site code would be too)
+        if (Attempt = 2) or not ((AMethod = 'GET') or ((E is ESocketError) and
+          (ESocketError(E).Code in [seHostNotFound, seCreationFailed, seConnectFailed, seConnectTimeOut]))) then
           raise EAdmin.Create(0, Format('127.0.0.1:%d was not reached: %s', [Port, E.Message]));
         Continue;
       end;

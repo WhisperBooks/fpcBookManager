@@ -58,7 +58,7 @@ installed. Nothing in the server changes.
 | `uPanelUi.pas` | the screens, the loop, the calls on a thread of their own |
 | `uPanelLink.pas` | the panel's settings file; the server on this computer (local token) or on the network (`TAdminClient`) |
 | `uPanelHw.pas` | the displays: looked for, driven; the simulation |
-| `uPanelKernel.pas` | the kernel's structures and ioctls, copied from its C headers - and checked against them at every start |
+| `uPanelKernel.pas` | the kernel's structures and ioctls, copied from its C headers - and checked at every start against the sizes and places gcc gave for them (numbers written down from gcc, not read from the headers at run time) |
 | `uPanelGfx.pas` | pictures: shapes, text by FreeType, PNG |
 | `install.sh` | building and installing as a service |
 
@@ -71,13 +71,21 @@ At every start, in this order:
    which only the board itself does. The overlay without the touch panel:
    "display not found" (the board is off, or it is the one without touch,
    which bookpanel cannot be worked on). The Square one is not drawn for.
-   **The HAT's pins are never driven while this overlay is set**: they are
-   the HyperPixel's, and its picture would be broken until a restart.
+   **The HAT's pins are never driven while this overlay is set** - not
+   even with `--display hat` (build 64; before, that setting skipped the
+   look at the device tree): they are the HyperPixel's, and its picture
+   would be broken until a restart.
 2. **Display HAT Mini**: SPI is on, and its display answers. The HAT has
    no ID chip and its display cannot be read back, but the display's
    tearing signal is wired to GPIO 25 - turned on, it pulses 60 times a
    second. Pulses: the HAT is there. None: it is not, and every pin taken
-   for the look is let go of.
+   for the look is let go of. **The look itself drives GPIO 9 and 13** (the
+   HAT's D/C and backlight) and sends the display's start to
+   `/dev/spidev0.1`. GPIO 9 is also SPI0's MISO: on a Pi whose SPI is on
+   for some other board that reads over SPI0, that board stops reading
+   until a restart (a line let go of stays a GPIO input). bookpanel is
+   meant for a Pi of its own; on a shared one, `--display hyperpixel` or
+   `--display desktop` skips the look.
 
 3. **A desktop window**, when neither is here and there is a desktop to
    open it on (`DISPLAY` is set: a terminal on the desktop, VNC, `ssh
@@ -86,7 +94,13 @@ At every start, in this order:
 
 `bookpanel --display hat` (or `hyperpixel`) takes that one without the
 look - for when the look is wrong on your board; `--display auto` looks
-again. Both are kept. `bookpanel --display desktop` opens the window this
+again. Both are kept. (`hat` with a HyperPixel's overlay in the device
+tree: "display not found", with why.)
+
+**Just after the Pi has started** (up less than 2 minutes), a display not
+found is looked for again for up to 20 s before bookpanel gives up - its
+drivers (the touch panel, spidev, DRM) may come after the service, and
+the service is not started again after "display not found" (build 64). `bookpanel --display desktop` opens the window this
 once (it is not kept: the service, which has no desktop, would look for
 one) - for a Pi that has a screen of Pimoroni's too.
 
@@ -132,6 +146,11 @@ HAT has them, with their words on them; a finger held on one is a button
 held. A row of a list touched is chosen and opened; a digit of a code
 touched is the one typed (touched again: one up). The status is at the
 top.
+
+A row chosen in a list stays chosen when rows come and go above it (the
+start's "Code for ..." row, a reader that closes its link panel) - build
+64; before, the choice stayed in its place and so moved onto another row,
+and OK did that one.
 
 Y held 1 s: back to the start. Y at the start: the screen off. The screen
 goes off after 2 minutes untouched (`--sleep`), never while a code is
@@ -227,7 +246,7 @@ off). It puts the user in the groups `spi`, `gpio`, `video`, `render` and
 `input`, takes away what the Python panel left (`/opt/bookpanel`), and
 makes the service `bookpanel` - started with the Pi, as that user,
 started again when it fails (but not after "display not found" or "in
-use"):
+use" - "not found" only after the 20 s look at boot, above):
 
     systemctl status bookpanel
     journalctl -u bookpanel -f
@@ -238,10 +257,46 @@ With bookmanagerd on the same Pi, install the panel for the user the
 server runs as (`sudo bookmanagerd --install-service` is as sudo's user
 too).
 
+## When the server does not answer
+
+The panel asks the server how it is every 2 s. One answer missing (a
+WiFi hiccup) does not take the screens away (build 64): the status line
+says "no answer - asking again" in amber, and the panel asks again.
+After three in a row - or at once while nothing has come since the start,
+or when the panel is not paired - "Server not reached" (or "Not paired")
+is shown OVER the screens, with why, and the LED turns red; when the
+server answers again the panel is back where it was (before build 64 it
+went back to the start). An answer that is an HTTP error (403, 500, not
+JSON) counts as missing too, with its status said - before, the last good
+state stayed up with nothing to say it was old. When the state is more
+than 12 s old for any other reason (a call to the link site still on its
+way), the status line says "no answer for N s".
+
+A pairing code shown in a state that is not fresh no longer keeps the
+screen awake. The join code's minutes (Server, Link site, Join) are drawn
+as they pass, not only when the state comes. Its checks give up after
+8 s (the calls go one at a time, and the state waited behind a check of
+a site that was slow - up to 30 s); after one that did not work the next
+waits 15 s.
+
+On the server's own Pi, a call that went out and got no answer is not
+sent again (build 64): a code typed, a site code or a site check made
+twice was possible before. A call that never got out (no connection: the
+server started again on another port) is sent again once, as before.
+
+SIGTERM, SIGINT, SIGHUP (an ssh session that drops) and SIGQUIT end the
+panel the same way: the screen dark, the HyperPixel's mode and backlight
+given back (build 64 added SIGHUP and SIGQUIT).
+
 ## Its settings
 
 `~/.config/bookpanel/panel.json`, its owner's only (it holds the
-pairing's token). Changed by the command line; the running panel takes
+pairing's token). It is written beside itself, flushed to the card, and
+renamed over the old one: a power cut leaves the old file or the new, never
+an empty one (build 64). A file that is there but is not JSON is never
+written over: it is kept as `panel.json.broken` (its owner's only), said on
+stderr, and the panel starts unpaired - `bookpanel --adopt` again, or the
+token taken back from the `.broken` file by hand. Changed by the command line; the running panel takes
 `--adopt`, `--server`, `--settings` and `--forget` at its next look at
 the server, the others at its next start (`sudo systemctl restart
 bookpanel`):

@@ -1922,4 +1922,51 @@ common/uVersion.pas (63). PANEL_VERSION stays 0.0.59.
   and the box's own first start saying "not seen - out of range or not
   2.4 GHz". NOT in the notes yet; nothing built.
 
-Last number used: 63
+Delivery 64 (on top of 3f800d5 "Presto handover"): THE PANEL'S CODE
+REVIEW, FIXED (the owner 17:16 "Code Review ... panel"; 17:58 "fix +
+document in notes/code-review-2026-12-11.md"). Files: panel/bookpanel.lpr,
+panel/uPanelUi.pas (PANEL_VERSION 0.0.64), panel/uPanelLink.pas,
+panel/uPanelHw.pas, panel/uPanelKernel.pas, panel/uPanelGfx.pas,
+panel/README.md, notes/code-review-2026-12-11.md (new), README.md,
+CLAUDE.md, common/uVersion.pas (64). Server, admin/, install.sh unchanged.
+- The note has every finding, what changed and what was seen. In short:
+  `--display hat` no longer drives the pins while a HyperPixel overlay is
+  set (it did - the setting skipped the device tree); a failed poll counts,
+  HTTP errors too, and the offline screen comes after 3 in a row, OVER the
+  screens (back where it was when the server answers - it went to the
+  start, and an HTTP error left the old state up, unsaid); the status line
+  says a state not fresh; join-code checks give up after 8 s, 15 s after
+  one that failed (60 s, and the poll waited behind them); lists keep the
+  row chosen by its key (the "Code for" row moved the choice - OK could
+  turn code pairing off); panel.json flushed before its rename, one not
+  JSON kept as .broken (it was written over: pairing lost); at boot (up
+  < 2 min) "display not found" looked for again 20 s; DropTop for the
+  screens a pairing / unpairing takes off; SIGHUP and SIGQUIT caught,
+  before the display is set up. FOUND WHILE TESTING: TLocalClient sent a
+  POST again after a timeout (twice the wait, twice the site's call) - now
+  again only when nothing went out, or for GET.
+- Nits fixed: the log wrapped once per new lines (was every picture),
+  glyphs 0 - 255 by a table, KernelCheck's input_event a number of its own
+  (24 / 16), FileStamp (inode, ns, size) for ReloadState, --check's
+  ArrCount. NOT changed, written down: the HAT's look takes GPIO 9 (SPI0's
+  MISO) on any Pi with SPI on (README); "Display HAT panel" as the name on
+  the HyperPixel too (ASK the owner); the worker not waited for at exit;
+  no way out of the busy box; the HyperPixel drawn without a second buffer.
+- SEEN HERE (x86-64, FPC 3.2.2, -B: no warnings; the hints as build 63's
+  plus one "not inlined" note): --sim against bookmanagerd on the same
+  machine, build 63 and 64 side by side - the server killed and started
+  again (63: offline at once, back to the start; 64: "no answer - asking
+  again", offline after 3, back to Library); a code from POST /pair
+  hidden, used up by wrong codes (63: the choice moved; 64: stayed); the
+  join code with a stand-in site whose status.php took 25 s (63: "51 s
+  left" for 15 s; 64: counting, one site call a check); a fake device tree
+  with the HyperPixel overlay + --display hat (63: on to the HAT; 64:
+  refused, exit 3); /proc/uptime 30 s (20 s, exit 3) and real (at once);
+  a broken and an empty panel.json (.broken, 600); strace of a save (fsync,
+  rename, fsync); SIGHUP (exit 0, last frame black); a pairing ended from
+  the panel; HyperPixel sim rows touched.
+- NOT KNOWN UNTIL THE PI: the boot retry at a real start; the hardware
+  paths (unchanged but for FindDisplay's order); a 32-bit build
+  (KernelCheck's 16 not compiled here).
+
+Last number used: 64

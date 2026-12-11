@@ -10,7 +10,7 @@ manage it from another computer.
 | `admin/` | `BookManagerAdmin` - its window, on another computer. Lazarus (LCL). |
 | `common/` | what both use: the link's constants, the link site, sockets. |
 | `panel/` | `bookpanel` - the server's own screen and four buttons: a Raspberry Pi (Zero 2 W) with Pimoroni's Display HAT Mini or HyperPixel 4 (touch) - or a window on a desktop. Free Pascal. |
-| `notes/` | `Admin-protocol.md` - the calls the admin program makes. |
+| `notes/` | `Admin-protocol.md` - the calls the admin program makes; `code-review-2026-12-11.md` - the panel's code review and what delivery 64 changed. |
 
 The server speaks **the link** of [epubunum](https://github.com/WhisperBooks/Epubunum)
 (`notes/Link-protocol.md` there): to a reader it is a BookManager. It is

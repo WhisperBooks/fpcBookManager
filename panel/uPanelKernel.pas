@@ -376,7 +376,10 @@ begin
     Size('drm_mode_create_dumb', SizeOf(TDrmCreateDumb), 32) +
     Size('drm_mode_fb_cmd', SizeOf(TDrmFbCmd), 28) +
     Size('drm_mode_map_dumb', SizeOf(TDrmMapDumb), 16) +
-    Size('input_event', SizeOf(TInputEvent), 2 * SizeOf(PtrInt) + 8) +
+    // (the kernel's own: 24 on 64-bit, 16 on 32-bit - even with a 64-bit
+    // time_t, its uapi header keeps two kernel longs; a number of its own, not
+    // one made from our record, so a wrong record shows - delivery 64)
+    Size('input_event', SizeOf(TInputEvent), {$ifdef CPU64} 24 {$else} 16 {$endif}) +
     Size('input_absinfo', SizeOf(TInputAbsInfo), 24);
   // where the C headers put them (gcc's offsetof) - (known when compiled:
   // the compiler says so when they are right)
