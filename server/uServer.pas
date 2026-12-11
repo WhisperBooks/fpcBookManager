@@ -22,11 +22,20 @@
     first and never sends a token), or X-Link-Token - never token= in the
     address, which is kept and shown in too many places (delivery 24).
   - /admin/adopt: anybody - it takes a proof of the admin token, never
-    the token, and pairs the caller as admin (delivery 28).
+    the token, and pairs the caller as admin (delivery 28). A proof is
+    taken ONCE (delivery 65): its nonce is kept with the admin token.
   - A signed /admin/ call that has a body carries body=<SHA-256 of it> in
     its address (delivery 29): the proof signs the address, not the body,
     so without it whoever sat between the two could send other settings
     under a good proof.
+  - A signed /admin/ call's address ends with raw=<SHA-256 of the address
+    before it> (delivery 65): the proof signs the address un-escaped, so it
+    fitted the same address escaped another way, which reads as other
+    values. And what is secret in such a call or its answer - a pairing
+    code, the link site's key and code, the admin token - is SEALED with the
+    pairing's token (uLinkCommon.LinkSeal): the link signs, it hides
+    nothing. A call with X-Link-Token (the command line, on this computer)
+    pins and seals nothing.
 
   A BODY: JSON, 1 MB at most. A form with files in it (multipart) is
   refused before it is read (delivery 29): fphttpserver takes a body
@@ -87,9 +96,14 @@ type
     Here: string;
     { Why a link 2 call was refused ('' = it was not, or none). }
     LinkError: string;
-    { The call was signed with a link 2 session (its proof was good): no
-      token came with it. }
+    { The call was signed with a link 2 session in its headers (its proof
+      was good): no token came with it. Not a /slice signed in its address,
+      which has no nonce. }
     Signed: Boolean;
+    { A signed call's session and nonce ('' = not signed): what a secret of
+      the call or of its answer is sealed with (delivery 65). }
+    Session: string;
+    Nonce: string;
   end;
 
   { A link 2 session this server gave with an /info proof (delivery 26). }
@@ -136,8 +150,11 @@ type
     FThread: TThread;
     { Backing field of Port. }
     FPort: Integer;
-    { When it started. }
-    FStarted: TDateTime;
+    { When it started (GetTickCount64 - delivery 65: the times this unit
+      counts by are the system's steady clock, not the wall's, which a Pi
+      without a clock of its own sets forward after its start and summer
+      time moves by an hour - a code ran out at once, or lasted an hour). }
+    FStarted: QWord;
     { Guards the pairing fields below. }
     FLock: TCriticalSection;
     { The code offered ('' = none). }
@@ -150,18 +167,19 @@ type
     FPairHasId: Boolean;
     { Who asked for it: its name. }
     FPairName: string;
-    { The code works until then. }
-    FPairUntil: TDateTime;
+    { The code works until then (GetTickCount64). }
+    FPairUntil: QWord;
     { Wrong codes so far. }
     FPairWrong: Integer;
     { Refused in the admin program. }
     FPairRefused: Boolean;
-    { No code is offered until then. }
-    FPairBlockedUntil: TDateTime;
+    { No code is offered until then (GetTickCount64; 0 = no wait). }
+    FPairBlockedUntil: QWord;
     { How often a code was ended by wrong codes in a row. }
     FPairBurnt: Integer;
-    { The minute the refused tickets are counted in began then. }
-    FTicketSince: TDateTime;
+    { The minute the refused tickets are counted in began then
+      (GetTickCount64; 0 = none yet). }
+    FTicketSince: QWord;
     { Tickets refused in it, whoever sent them. }
     FTicketWrong: Integer;
     { ... and by the address they came from. }
@@ -201,8 +219,9 @@ type
     procedure DoSlice(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
     { Everything under /admin/. }
     procedure DoAdmin(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
-    { GET /admin/status' answer. }
-    function StatusJson: TJSONObject;
+    { GET /admin/status' answer, for ACall: the pairing code in it is sealed
+      for a signed call (delivery 65). }
+    function StatusJson(const ACall: TCall): TJSONObject;
     { POST /admin/config: the settings a JSON body names. }
     procedure ApplyConfig(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
     { GET /admin/browse. }
@@ -223,7 +242,19 @@ type
     function SessionUse(const ASession, AClient, ANonce: string; out AErr: string): Boolean;
     { The token a link 2 call stands for ('' = it carries no proof, or
       AErr why it is refused). }
-    function CallToken(ARequest: TFPHTTPConnectionRequest; const ACall: TCall; out AErr: string): string;
+    function CallToken(ARequest: TFPHTTPConnectionRequest; const ACall: TCall; out AErr: string;
+      out ASession, ANonce: string): string;
+    { A secret AText for the answer to ACall, under the name AName of
+      AObject (delivery 65): sealed, as AName + 'Sealed', when the call was
+      signed - the admin program, a panel on another computer - and as it is
+      when it came with a token (the command line, on this computer). AWhat:
+      the value's place in the answer ("code", "pairing.code"). }
+    procedure AddSecret(const ACall: TCall; AObject: TJSONObject; const AName, AWhat, AText: string);
+    { A secret of ACall's address (delivery 65): the value AName + 'Sealed'
+      opened when the call was signed, the value AName as it is when it came
+      with a token. False: a signed call that sent it unsealed, or sealed for
+      another call. }
+    function SecretOf(const ACall: TCall; const AName: string; out AValue: string): Boolean;
   public
     { A server for ASettings' identity, ALibrary's books and AReaders'
       pairings; not started. }
@@ -246,7 +277,7 @@ uses
   // the connection's own address (/info's proof, delivery 26) - first, so
   // that no name of theirs hides one of the units after them
   sockets, ssockets,
-  DateUtils, Math, Types, httpprotocol, uLinkCommon, uLinkSite, uNet, uLog, uVersion, uActivate;
+  Math, Types, httpprotocol, uLinkCommon, uLinkSite, uNet, uLog, uVersion, uActivate;
 
 const
   { Tickets refused in a minute, whoever sent them, before none is looked
@@ -746,12 +777,15 @@ begin
   end;
 end;
 
-function TBookServer.CallToken(ARequest: TFPHTTPConnectionRequest; const ACall: TCall; out AErr: string): string;
+function TBookServer.CallToken(ARequest: TFPHTTPConnectionRequest; const ACall: TCall; out AErr: string;
+  out ASession, ANonce: string): string;
 var
   Session, Client, Nonce, Proof: string;
 begin
   Result := '';
   AErr := '';
+  ASession := '';
+  ANonce := '';
   if not FLink2 then
     Exit;
   try
@@ -780,7 +814,12 @@ begin
         Exit;
       end;
       if not SessionUse(Session, Client, Nonce, AErr) then
-        Result := '';
+        Result := ''
+      else
+      begin
+        ASession := LowerCase(Session);
+        ANonce := LowerCase(Nonce);
+      end;
       Exit;
     end;
     // a player's /slice: in its address (a player sets no headers)
@@ -830,11 +869,16 @@ begin
       FSettings.Port + LINK_HTTP_PORTS - 1]);
   FHttp := TBookHttp.Create(nil);
   FHttp.Port := P;
+  // the connections that may wait to be taken (delivery 65): fphttpserver
+  // asks for 5, and the sixth of a burst was dropped by the system and came
+  // again a second later - twenty at once took 1 - 2 s, one after another
+  // 14 ms (seen)
+  FHttp.QueueSize := 64;
   FHttp.Threaded := True;
   FHttp.OnRequest := @HandleRequest;
   FHttp.OnRequestError := @HandleError;
   FPort := P;
-  FStarted := Now;
+  FStarted := GetTickCount64;
   FThread := TServeThread.Create(FHttp);
   Result := P;
 end;
@@ -931,10 +975,13 @@ begin
     // too since delivery 28: the admin program signs its calls
     Call.LinkError := '';
     Call.Signed := False;
+    Call.Session := '';
+    Call.Nonce := '';
     if Call.Token = '' then
     begin
-      Call.Token := CallToken(ARequest, Call, Call.LinkError);
-      Call.Signed := Call.Token <> '';
+      Call.Token := CallToken(ARequest, Call, Call.LinkError, Call.Session, Call.Nonce);
+      // (a /slice signed in its address has no nonce: nothing is sealed for it)
+      Call.Signed := (Call.Token <> '') and (Call.Nonce <> '');
     end;
     // /info's proof is bound to the address the call came in on
     Call.Here := '';
@@ -1007,9 +1054,22 @@ begin
     begin
       if Call.Who.Role <> ROLE_ADMIN then
         SendError(AResponse, 403, 'this pairing reads books; it may not manage the server')
+      // a signed call's address is pinned to the bytes that were sent
+      // (delivery 65): the proof signs it un-escaped, and one proof fitted
+      // "path=%2Fetc%26zz%3D1" and "path=%2Fetc&zz=1" alike - another folder
+      // to this server. raw=<SHA-256 of the address before it>, its last
+      // value, is looked at as it came
+      else if Call.Signed and not LinkTargetPinned(ARequest.URL) then
+      begin
+        Log('http: %s %s from %s: the address is not pinned (raw=) - refused (an admin program or panel ' +
+          'before build 65 pins none: update it)', [Call.Method, Call.Doc, Call.From]);
+        SendError(AResponse, 400, 'the call''s address is not pinned (raw=<its SHA-256>): update the admin ' +
+          'program or the panel (build 65 or later)');
+      end
       // a signed call's body is named in its address, which the proof
-      // signs (delivery 29): another body under the same proof is refused
-      else if Call.Signed and (Call.Body <> '') and
+      // signs (delivery 29): another body under the same proof is refused -
+      // and a body named that did not come (delivery 65: it was taken)
+      else if Call.Signed and ((Call.Body <> '') or (QueryValue(Call.Query, 'body') <> '')) and
         not SameSecret(LowerCase(QueryValue(Call.Query, 'body')), LinkBodyDigest(Call.Body)) then
       begin
         Log('http: %s %s from %s: the body is not the one its address names - refused (an admin program ' +
@@ -1040,6 +1100,26 @@ begin
         // nothing more to say
       end;
     end;
+  end;
+end;
+
+procedure TBookServer.AddSecret(const ACall: TCall; AObject: TJSONObject; const AName, AWhat, AText: string);
+begin
+  if ACall.Signed then
+    AObject.Add(AName + 'Sealed', LinkSeal(ACall.Token, ACall.Session, ACall.Nonce, 'answer.' + AWhat, AText))
+  else
+    AObject.Add(AName, AText);
+end;
+
+function TBookServer.SecretOf(const ACall: TCall; const AName: string; out AValue: string): Boolean;
+begin
+  if ACall.Signed then
+    Result := LinkUnseal(ACall.Token, ACall.Session, ACall.Nonce, 'ask.' + AName,
+      QueryValue(ACall.Query, AName + 'Sealed'), AValue)
+  else
+  begin
+    AValue := QueryValue(ACall.Query, AName);
+    Result := True;
   end;
 end;
 
@@ -1102,6 +1182,7 @@ var
   Client, Name, PairId: string;
   Blocked, Made: Boolean;
   Wait: Integer;
+  Tick: QWord;
   O: TJSONObject;
 begin
   if not FSettings.CodePairing then
@@ -1137,16 +1218,17 @@ begin
   // still good, and after a code was ended by wrong codes none is
   // offered for a while - else the code is guessed by asking again
   Wait := 0;
+  Tick := GetTickCount64;
   FLock.Enter;
   try
     // a wait long over is forgotten: the next wrong codes begin at 30 s
     // again (delivery 24 - it only ever grew until a reader paired)
-    if (FPairBurnt > 0) and (Now > IncSecond(FPairBlockedUntil, LINK_PAIR_WAIT_MAX)) then
+    if (FPairBurnt > 0) and (Tick > FPairBlockedUntil + QWord(LINK_PAIR_WAIT_MAX) * 1000) then
       FPairBurnt := 0;
-    Blocked := Now < FPairBlockedUntil;
+    Blocked := Tick < FPairBlockedUntil;
     if Blocked then
-      Wait := SecondsBetween(FPairBlockedUntil, Now) + 1
-    else if (FPairCode <> '') and (Now <= FPairUntil) and not FPairRefused then
+      Wait := Integer((FPairBlockedUntil - Tick) div 1000) + 1
+    else if (FPairCode <> '') and (Tick <= FPairUntil) and not FPairRefused then
       // the code offered is still good: it stays, with its wrong codes
       Name := FPairName
     else
@@ -1155,7 +1237,7 @@ begin
       FPairClient := Client;
       FPairHasId := PairId <> '';
       FPairName := Name;
-      FPairUntil := IncMinute(Now, LINK_PAIR_MINUTES);
+      FPairUntil := Tick + QWord(LINK_PAIR_MINUTES) * 60000;
       FPairWrong := 0;
       FPairRefused := False;
       Made := True;
@@ -1204,7 +1286,7 @@ begin
   try
     if FPairRefused then
       Why := 'the connection was refused on ' + APP_SERVER
-    else if (FPairCode = '') or (Now > FPairUntil) then
+    else if (FPairCode = '') or (GetTickCount64 > FPairUntil) then
     begin
       FPairCode := '';
       Why := 'no code is offered now: ask again';
@@ -1220,7 +1302,7 @@ begin
         if FPairBurnt < 16 then
           Inc(FPairBurnt);
         Wait := Min(Int64(LINK_PAIR_WAIT) shl (FPairBurnt - 1), Int64(LINK_PAIR_WAIT_MAX));
-        FPairBlockedUntil := IncSecond(Now, Wait);
+        FPairBlockedUntil := GetTickCount64 + QWord(Wait) * 1000;
         Why := 'wrong code five times: ask again';
       end;
     end
@@ -1303,7 +1385,7 @@ var
   Site: TLinkSite;
   Install: TLinkSiteInstall;
   Ended, Good: Boolean;
-  Window: TDateTime;
+  Window, Tick: QWord;
   O: TJSONObject;
 begin
   Window := 0;
@@ -1331,11 +1413,12 @@ begin
   end;
   // each ticket looked at is a call to the site: not without end - five
   // refused a minute for one address, TICKET_TRIES_ALL for all of them
+  Tick := GetTickCount64;
   FLock.Enter;
   try
-    if SecondsBetween(Now, FTicketSince) >= 60 then
+    if (FTicketSince = 0) or (Tick - FTicketSince >= 60000) then
     begin
-      FTicketSince := Now;
+      FTicketSince := Tick;
       FTicketWrong := 0;
       SetLength(FTicketFrom, 0);
     end;
@@ -1489,6 +1572,18 @@ begin
     SendError(AResponse, 403, 'that is not this server''s admin token');
     Exit;
   end;
+  // a proof is taken once (delivery 65): the same call sent again - by
+  // whoever heard it on the network - paired the program again after its
+  // pairing was ended, for as long as the admin token stayed. Looked at
+  // after the proof: only who holds the token uses a nonce up
+  if not FSettings.UseAdoptNonce(Nonce) then
+  begin
+    Log('pairing: a proof of the admin token from %s was used before (or the token has paired %d times: ' +
+      'make a new one, --admin-token) - refused', [ACall.From, ADOPT_NONCES_MOST]);
+    SendError(AResponse, 403, 'that proof of the admin token was used before: ask again (when this is the ' +
+      'admin program or the panel asking anew, the admin token has been used too often - make a new one)');
+    Exit;
+  end;
   // the pairing's token made from the admin token at both ends: whoever
   // passed the call on learns nothing it can use
   Token := LinkAdminToken(Admin, FSettings.Id, Client);
@@ -1601,13 +1696,14 @@ begin
   AResponse.SetCustomHeader('Accept-Ranges', 'bytes');
 end;
 
-function TBookServer.StatusJson: TJSONObject;
+function TBookServer.StatusJson(const ACall: TCall): TJSONObject;
 var
   O, P: TJSONObject;
   A: TJSONArray;
   List: TStringDynArray;
   I, Count: Integer;
   Bytes: Int64;
+  Tick: QWord;
 begin
   Result := TJSONObject.Create;
   try
@@ -1620,7 +1716,7 @@ begin
     Result.Add('os', MachineOs);
     Result.Add('address', PrimaryAddress);
     Result.Add('port', FPort);
-    Result.Add('uptime', Int64(SecondsBetween(Now, FStarted)));
+    Result.Add('uptime', Int64((GetTickCount64 - FStarted) div 1000));
     Result.Add('settings', FSettings.FileName);
     Result.Add('codePairing', FSettings.CodePairing);
     O := TJSONObject.Create;
@@ -1655,15 +1751,18 @@ begin
     // the code a reader waits for: shown by the admin program, typed on
     // the reader
     P := nil;
+    Tick := GetTickCount64;
     FLock.Enter;
     try
-      if (FPairCode <> '') and (Now <= FPairUntil) and not FPairRefused then
+      if (FPairCode <> '') and (Tick <= FPairUntil) and not FPairRefused then
       begin
         P := TJSONObject.Create;
         P.Add('client', FPairClient);
         P.Add('name', FPairName);
-        P.Add('code', FPairCode);
-        P.Add('seconds', Integer(SecondsBetween(FPairUntil, Now)));
+        // never in the clear to another computer (delivery 65): whoever
+        // listened on the network read it and paired as a reader
+        AddSecret(ACall, P, 'code', 'pairing.code', FPairCode);
+        P.Add('seconds', Integer((FPairUntil - Tick) div 1000));
       end;
     finally
       FLock.Leave;
@@ -1788,7 +1887,7 @@ begin
   finally
     Body.Free;
   end;
-  SendJson(AResponse, StatusJson);
+  SendJson(AResponse, StatusJson(ACall));
 end;
 
 procedure TBookServer.DoBrowse(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
@@ -1876,17 +1975,17 @@ procedure TBookServer.DoAdmin(const ACall: TCall; AResponse: TFPHTTPConnectionRe
 var
   O: TJSONObject;
   Next: Integer;
-  S: string;
+  S, Secret: string;
   Code: TLinkSiteCode;
 begin
   if ACall.Doc = '/admin/status' then
-    SendJson(AResponse, StatusJson)
+    SendJson(AResponse, StatusJson(ACall))
   else if ACall.Doc = '/admin/config' then
   begin
     if ACall.Method = 'POST' then
       ApplyConfig(ACall, AResponse)
     else
-      SendJson(AResponse, StatusJson);
+      SendJson(AResponse, StatusJson(ACall));
   end
   else if ACall.Doc = '/admin/log' then
   begin
@@ -1904,7 +2003,7 @@ begin
   else if ACall.Doc = '/admin/rescan' then
   begin
     FLibrary.SetFolders(FSettings.Folders);
-    SendJson(AResponse, StatusJson);
+    SendJson(AResponse, StatusJson(ACall));
   end
   else if ACall.Doc = '/admin/unpair' then
   begin
@@ -1912,7 +2011,7 @@ begin
     if FSettings.RemovePairing(S) then
     begin
       Log('admin: %s ended the pairing of %s', [ACall.Who.Name, S]);
-      SendJson(AResponse, StatusJson);
+      SendJson(AResponse, StatusJson(ACall));
     end
     else
       SendError(AResponse, 404, 'no such pairing');
@@ -1928,7 +2027,7 @@ begin
       FLock.Leave;
     end;
     Log('admin: %s refused the pairing asked for', [ACall.Who.Name]);
-    SendJson(AResponse, StatusJson);
+    SendJson(AResponse, StatusJson(ACall));
   end
   else if ACall.Doc = '/admin/reader/pair' then
   begin
@@ -1943,13 +2042,20 @@ begin
       end;
     end;
     Log('admin: %s asked a reader to pair', [ACall.Who.Name]);
-    SendJson(AResponse, StatusJson);
+    SendJson(AResponse, StatusJson(ACall));
   end
   else if ACall.Doc = '/admin/reader/confirm' then
   begin
-    // (never the code in the log)
+    // (never the code in the log - and sealed on its way here from another
+    // computer, delivery 65: it pairs with the reader)
+    if not SecretOf(ACall, 'code', Secret) then
+    begin
+      SendError(AResponse, 400, 'the code is sent sealed (codeSealed): update the admin program or the panel ' +
+        '(build 65 or later)');
+      Exit;
+    end;
     try
-      S := FReaders.PairConfirm(CleanId(QueryValue(ACall.Query, 'id')), QueryValue(ACall.Query, 'code'));
+      S := FReaders.PairConfirm(CleanId(QueryValue(ACall.Query, 'id')), Secret);
     except
       on E: EReader do
       begin
@@ -1959,7 +2065,7 @@ begin
       end;
     end;
     Log('pairing: %s paired by its own code', [S]);
-    SendJson(AResponse, StatusJson);
+    SendJson(AResponse, StatusJson(ACall));
   end
   else if ACall.Doc = '/admin/token' then
   begin
@@ -1979,7 +2085,8 @@ begin
       if S = '1' then
       begin
         FSettings.SetAdminToken(NewToken);
-        O.Add('token', FSettings.AdminToken);
+        // (sealed for a signed call, delivery 65: it is the right to manage)
+        AddSecret(ACall, O, 'token', 'token', FSettings.AdminToken);
         Log('admin: %s made a new admin token', [ACall.Who.Name]);
       end
       else
@@ -2001,11 +2108,20 @@ begin
     S := Trim(QueryValue(ACall.Query, 'label'));
     if S = '' then
       S := FSettings.SiteLabel;
+    // the key is sealed on its way here from another computer (delivery
+    // 65): it is the way into the owner's account at the site, and went in
+    // the clear in the address
+    if not SecretOf(ACall, 'key', Secret) then
+    begin
+      SendError(AResponse, 400, 'the key is sent sealed (keySealed): update the admin program (build 65 or ' +
+        'later)');
+      Exit;
+    end;
     try
       // newid=1: a new id may be made when the site knows this one and its
       // key is lost - asked for in so many words, never done unasked
       // (delivery 29)
-      S := Activate(FSettings, QueryValue(ACall.Query, 'key'), S, QueryValue(ACall.Query, 'newid') = '1');
+      S := Activate(FSettings, Secret, S, QueryValue(ACall.Query, 'newid') = '1');
     except
       on E: EActivateNeedsNewId do
       begin
@@ -2020,7 +2136,7 @@ begin
       end;
     end;
     Log('link site: %s', [S]);
-    SendJson(AResponse, StatusJson);
+    SendJson(AResponse, StatusJson(ACall));
   end
   else if ACall.Doc = '/admin/site/code' then
   begin
@@ -2045,8 +2161,10 @@ begin
     end;
     O := TJSONObject.Create;
     O.Add('ok', True);
-    O.Add('code', Code.Code);
-    O.Add('url', Code.Url);
+    // sealed for a panel on another computer (delivery 65): whoever types
+    // the code on the site first has the server in THEIR account
+    AddSecret(ACall, O, 'code', 'code', Code.Code);
+    AddSecret(ACall, O, 'url', 'url', Code.Url);
     O.Add('site', Code.Site);
     O.Add('expiresIn', Code.ExpiresIn);
     O.Add('interval', Code.Interval);
@@ -2064,7 +2182,7 @@ begin
         Exit;
       end;
     end;
-    SendJson(AResponse, StatusJson);
+    SendJson(AResponse, StatusJson(ACall));
   end
   else if ACall.Doc = '/admin/site/leave' then
   begin
@@ -2077,7 +2195,7 @@ begin
         Exit;
       end;
     end;
-    SendJson(AResponse, StatusJson);
+    SendJson(AResponse, StatusJson(ACall));
   end
   else
     SendError(AResponse, 404, 'no such call');

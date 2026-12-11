@@ -10,7 +10,7 @@ manage it from another computer.
 | `admin/` | `BookManagerAdmin` - its window, on another computer. Lazarus (LCL). |
 | `common/` | what both use: the link's constants, the link site, sockets. |
 | `panel/` | `bookpanel` - the server's own screen and four buttons: a Raspberry Pi (Zero 2 W) with Pimoroni's Display HAT Mini or HyperPixel 4 (touch) - or a window on a desktop. Free Pascal. |
-| `notes/` | `Admin-protocol.md` - the calls the admin program makes; `code-review-2026-12-11.md` - the panel's code review and what delivery 64 changed. |
+| `notes/` | `Admin-protocol.md` - the calls the admin program makes; `code-review-2026-12-11.md` - the panel's code review and what delivery 64 changed; `code-review-20261211-02.md` - the review of all of it and what delivery 65 changed. |
 
 The server speaks **the link** of [epubunum](https://github.com/WhisperBooks/Epubunum)
 (`notes/Link-protocol.md` there): to a reader it is a BookManager. It is
@@ -24,9 +24,11 @@ token, Activate from the admin program, Join my account, Pair through my
 account; an Apple TV paired by its code and listed the books); the server
 on a Raspberry Pi 5 (Debian 13, aarch64, apt's Free Pascal 3.2.2 - an
 Apple TV played a book from it, build 13; the desktop reader paired by
-ticket over link 2 and read its books, build 26). **Builds 28 and 29 -
-the fixes of two code reviews - have not met a compiler yet.** See "Not
-yet known".
+ticket over link 2 and read its books, build 26). **Build 65 - the fixes
+of the second code review of 2026-12-11 - was built and run on x86-64
+Linux only** (the server, the panel in `--sim`, the admin program
+compiled and linked; `notes/code-review-20261211-02.md` says what was
+seen): the owner's machines have not met it yet. See "Not yet known".
 
 ## How it authenticates
 
@@ -62,7 +64,10 @@ Two more ways in, for what the site does not cover yet:
   program can then send the activation key for it), or with no internet.
   The admin program never sends it (build 28): it proves it holds it, and
   the server pairs the program as admin with a token both ends make from
-  it (`/admin/adopt`, notes/Admin-protocol.md).
+  it (`/admin/adopt`, notes/Admin-protocol.md). Each proof is taken once
+  (build 65). **After ending the pairing of an admin program or a panel
+  that is lost, make a new admin token too** (`--admin-token`) when the
+  old one may be known to whoever has it.
 - **The 6-digit code, shown by the admin program.** A reader that asks the
   server to pair (the protocol's section 6a - the Vega reader, the Apple
   TV) gets a code as from any BookManager; the server never prints or logs
@@ -85,7 +90,15 @@ that announces the server's id gets nothing from it. Admin program and
 server go together: the admin program 28 sends nothing to a server
 before 28, and a server of 29 takes a change of its settings only from
 an admin program of 29 (which names the body in the address it signs -
-notes/Admin-protocol.md). The hashes are
+notes/Admin-protocol.md). **Build 65: all three go together again** - the
+admin program and a panel on another computer pin the address of each
+signed call (`raw=`: the proof fitted the same address escaped another
+way) and SEAL what is secret in it and in its answer with the pairing's
+token (a pairing code, the link site's key and join code, a new admin
+token - the link signs, it hid nothing), and a server of 65 takes a signed
+`/admin/` call only so; the admin program and such a panel of 65 send
+nothing to a server before 65. The command line and a panel on the
+server's own computer are as they were. The hashes are
 this program's own (common/uSha256.pas): checked at every start against
 their test vectors - if that fails the log says "LINK 2 IS OFF" and only
 link 1 is spoken. `server/linktest.lpr` runs the same check on its own:
@@ -248,7 +261,8 @@ the settings, the admin token and the account are the same ones) and
 loads it: it runs at once, and at every start of the Mac **with nobody
 logged in**. It is started again when it ends, for as long as the program
 is where it was. Its log: `~/Library/Logs/bookmanagerd.log`
-(`tail -f` it). Its state: `sudo launchctl print
+(`tail -f` it; made by that user - build 65: root made it and handed it
+over by its name, whatever a link of that name led to). Its state: `sudo launchctl print
 system/com.epubunum.bookmanagerd`. After building it again: `sudo
 launchctl kickstart -k system/com.epubunum.bookmanagerd`.
 
@@ -382,15 +396,20 @@ panel/README.md has the rest; the server is unchanged.
 
 ## Not yet known
 
-- Whether the admin program builds for Linux or macOS (the server on
-  Linux: seen, a Raspberry Pi 5). The server on macOS: seen (build 35, a
+- Whether the admin program RUNS on Linux, and whether it builds for
+  macOS. It builds for Linux (build 65: Lazarus 3.0, gtk2, FPC 3.2.2,
+  x86-64 - `lazbuild --ws=gtk2 BookManagerAdmin.lpi`, no message from its
+  own units; not run). (The server on Linux: seen, a Raspberry Pi 5.) The server on macOS: seen (build 35, a
   Mac mini, macOS 27, Apple silicon) - serving, Bonjour, a reader paired
   by its code; Intel Macs: compiled, not run.
-- `fphttpserver` with a 500 MB book sent whole (ranges of one: seen).
+- `fphttpserver` with a big book sent whole ON THE OWNER'S MACHINES
+  (ranges of one: seen). Seen on x86-64 Linux, build 64: a 3 GB book
+  whole, with the right Content-Length, and offsets past 2 GB.
 - A request's body is limited to 1 MB, a form with files is refused
   (build 29) and a request that sends nothing for 30 s is dropped (build
   28); fphttpserver still takes any number of connections, a thread
-  each, and header lines of any length.
+  each, and header lines of any length. 64 connections may wait to be
+  taken (build 65: 5 did, and the sixth of a burst waited a second).
 - The reader that asks the server for a code (the protocol's 6a - the
   Vega reader): it asked, and the code was found in the admin program;
   whether it then listed and played is not said. `/taken`, `/space`,

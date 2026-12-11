@@ -85,6 +85,12 @@ type
       EAdmin (status 0: not reached), EPanelNotPaired. }
     function Call(const AMethod, APath: string; const ABody: string = '';
       ATimeout: Integer = ADMIN_TIMEOUT): TJSONObject; virtual; abstract;
+    { A call that carries a secret (delivery 65 - the code a reader shows):
+      AValue is the value AName of the address on this computer, and goes
+      sealed with the pairing's token over the network (TAdminClient's
+      CallSealed). Else as Call. }
+    function CallSealed(const AMethod, APath, AName, AValue: string;
+      ATimeout: Integer = ADMIN_TIMEOUT): TJSONObject; virtual; abstract;
     { Where the server is, for the screen. }
     function Where: string; virtual; abstract;
   end;
@@ -107,6 +113,8 @@ type
     { A client for the server whose settings are at ASettings. }
     constructor Create(const ASettings, AName: string);
     function Call(const AMethod, APath: string; const ABody: string = '';
+      ATimeout: Integer = ADMIN_TIMEOUT): TJSONObject; override;
+    function CallSealed(const AMethod, APath, AName, AValue: string;
       ATimeout: Integer = ADMIN_TIMEOUT): TJSONObject; override;
     function Where: string; override;
   end;
@@ -131,12 +139,17 @@ type
     procedure Prove;
     { The client forgotten: found again next time. }
     procedure Forget;
+    { Call and CallSealed: the pairing proved first when it is not, the
+      call made - with ASealValue sealed as ASealName when that is not ''. }
+    function Ask(const AMethod, APath, ABody, ASealName, ASealValue: string; ATimeout: Integer): TJSONObject;
   public
     { A client for the server of AState. }
     constructor Create(AState: TPanelState; const AName: string);
     { Lets it go. }
     destructor Destroy; override;
     function Call(const AMethod, APath: string; const ABody: string = '';
+      ATimeout: Integer = ADMIN_TIMEOUT): TJSONObject; override;
+    function CallSealed(const AMethod, APath, AName, AValue: string;
       ATimeout: Integer = ADMIN_TIMEOUT): TJSONObject; override;
     function Where: string; override;
     { Pairs the panel as admin by AAdminToken (never sent), at AAddress
@@ -523,6 +536,8 @@ begin
         Continue;
       if not JBool(Info, 'headless', False) then
         raise EAdmin.Create(0, 'this is a BookManager with a window of its own');
+      // (ADMIN_SERVER_BUILD, 28 - not the 65 a panel on another computer
+      // needs: here nothing crosses the network)
       if (JInt(Info, 'link', 1) < 2) or (StrToIntDef(Copy(JStr(Info, 'version'),
         LastDelimiter('.', JStr(Info, 'version')) + 1, MaxInt), -1) < ADMIN_SERVER_BUILD) then
         raise EAdmin.Create(0, Format('bookmanagerd %s is too old: build %d or later proves itself first',
@@ -594,6 +609,15 @@ begin
     end;
     Exit;
   end;
+end;
+
+function TLocalClient.CallSealed(const AMethod, APath, AName, AValue: string; ATimeout: Integer): TJSONObject;
+begin
+  // (127.0.0.1 only, with the command line's token: nothing is sealed)
+  if Pos('?', APath) > 0 then
+    Result := Call(AMethod, APath + '&' + AName + '=' + UrlEncode(AValue), '', ATimeout)
+  else
+    Result := Call(AMethod, APath + '?' + AName + '=' + UrlEncode(AValue), '', ATimeout);
 end;
 
 { ------------------------------------------------------------ TRemoteClient }
@@ -784,10 +808,24 @@ end;
 
 function TRemoteClient.Call(const AMethod, APath: string; const ABody: string; ATimeout: Integer): TJSONObject;
 begin
+  Result := Ask(AMethod, APath, ABody, '', '', ATimeout);
+end;
+
+function TRemoteClient.CallSealed(const AMethod, APath, AName, AValue: string; ATimeout: Integer): TJSONObject;
+begin
+  Result := Ask(AMethod, APath, '', AName, AValue, ATimeout);
+end;
+
+function TRemoteClient.Ask(const AMethod, APath, ABody, ASealName, ASealValue: string;
+  ATimeout: Integer): TJSONObject;
+begin
   if FClient = nil then
     Prove;
   try
-    Result := FClient.Call(AMethod, APath, ABody, ATimeout);
+    if ASealName <> '' then
+      Result := FClient.CallSealed(AMethod, APath, ASealName, ASealValue, ATimeout)
+    else
+      Result := FClient.Call(AMethod, APath, ABody, ATimeout);
   except
     on E: EAdmin do
     begin

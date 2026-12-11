@@ -67,18 +67,78 @@ sends a token:
    as one more value of the query (`POST /admin/config?body=...`). The
    proof signs the address, not the body; with the body named there it
    cannot be changed on the way. 400 when a signed call's body is not the
-   one named, or is not named (an admin program before build 29). A call
-   with `X-Link-Token` (the command line, on the server's own computer)
-   names none.
+   one named, or is not named (an admin program before build 29) - and
+   when a body is named and none came (delivery 65). A call with
+   `X-Link-Token` (the command line, on the server's own computer) names
+   none.
+   **A signed call's address is pinned, and what is secret in it or in
+   its answer is sealed** (delivery 65) - the section below. 400 when a
+   signed `/admin/` call is not pinned (an admin program or a panel before
+   build 65).
 3. A pairing comes from a ticket with a nonce (above) or from the admin
    token, proved:
 
 | Call | Answer |
 |---|---|
-| `POST /admin/adopt?client=ID&nonce=N&proof=P` | needs no pairing. P = HMAC(admin token, `"bookmanagerd admin <server id> <client id> <nonce>"`). Good: the caller is paired as `admin` under ID (`how` `"admin token"`) with the token K = the first 32 hex digits of HMAC(admin token, `"bookmanagerd admin token <server id> <client id>"`), made at both ends and never sent; the answer is `{"ok":true,"proof":HMAC(K,"link2 paired <nonce>"),"role":"admin"}`. 403 when P is not good or there is no admin token. The pairing stays when the admin token is made again or taken away (`/admin/unpair` ends it) |
+| `POST /admin/adopt?client=ID&nonce=N&proof=P` | needs no pairing. P = HMAC(admin token, `"bookmanagerd admin <server id> <client id> <nonce>"`). Good: the caller is paired as `admin` under ID (`how` `"admin token"`) with the token K = the first 32 hex digits of HMAC(admin token, `"bookmanagerd admin token <server id> <client id>"`), made at both ends and never sent; the answer is `{"ok":true,"proof":HMAC(K,"link2 paired <nonce>"),"role":"admin"}`. 403 when P is not good or there is no admin token. The pairing stays when the admin token is made again or taken away (`/admin/unpair` ends it). **A proof is taken once** (delivery 65): the server keeps N with its settings (`"adopted"`) for as long as the admin token and the server's id stay, and answers 403 to a proof with an N it has - the same call sent again by whoever heard it paired the program anew after its pairing was ended. One admin token makes 256 pairings; then 403 until a new one is made |
 
 The ids and the nonce are lower case; HMAC is the link's (HMAC-SHA256 as
 64 lower-case hex digits, the key the bytes of the token's text).
+
+## The pinned address and sealed values (delivery 65)
+
+For every `/admin/` call that is SIGNED with a session. A call with
+`X-Link-Token` (the command line and a panel on the server's own
+computer, 127.0.0.1) pins nothing and seals nothing: the names below
+without `Sealed`, as before 65.
+
+**Pinned.** The link's proof signs a call's address un-escaped (12b), so
+one proof fits the same address escaped another way - `path=%2Fetc%26zz%3D1`
+and `path=%2Fetc&zz=1` - which the server reads as other values. The
+address therefore ends with `raw=<SHA-256 of the address as sent, up to
+the "?" or "&" before raw=; 64 lower-case hex digits>`:
+
+    GET /admin/browse?path=%2Fetc&raw=81ec2f8878ab12db742b3a8e68d0a46a45c144830160affcafeb63f20bf18256
+
+`raw=` is the LAST value, after `body=` when there is one; the server looks
+at it in the bytes that came, never decoded. 400 when it is not there or
+is not the digest.
+
+**Sealed.** The link signs; it hides nothing. What is secret goes as
+`<name>Sealed` in place of `<name>`:
+
+    key   = the bytes of HMAC(token, "bookmanagerd seal key <session> <nonce> <what> <block>")
+            (32 bytes; <block> counts the text's 32-byte blocks from 0)
+    hex   = the text's bytes XOR key, as lower-case hex
+    value = hex + "." + the first 32 hex digits of
+            HMAC(token, "bookmanagerd seal tag <session> <nonce> <what> " + hex)
+
+`token` is the pairing's, `session` and `nonce` the call's own (`X-Link-Session`,
+`X-Link-Nonce` - a nonce is taken once, so no key is made twice), all
+lower case. `<what>` says which value it is: `ask.<name>` for a value of
+the call's address, `answer.<name>` for a value of its answer
+(`answer.pairing.code` for `code` inside `pairing`). A value whose tag is
+not right is not opened.
+
+| Where | Sealed value | `<what>` |
+|---|---|---|
+| `POST /admin/site/activate` | `keySealed` (the one-time key) | `ask.key` |
+| `POST /admin/reader/confirm` | `codeSealed` (the code the reader shows) | `ask.code` |
+| the state's `pairing` | `codeSealed` (the code a reader asked for) | `answer.pairing.code` |
+| `POST /admin/site/code`'s answer | `codeSealed`, `urlSealed` | `answer.code`, `answer.url` |
+| `POST /admin/token?new=1`'s answer | `tokenSealed` | `answer.token` |
+
+400 when a signed call sends `key=` or `code=` in the clear. Test vector
+(`linktest` prints it; `LinkSelfTest` checks it): token
+`0123456789abcdef0123456789abcdef`, session
+`00112233445566778899aabbccddeeff`, nonce
+`ffeeddccbbaa99887766554433221100`, what `ask.key`, text `ABCD-EFGH-JKMN`:
+
+    f249d28439ad1740e7b45917f313.7949835746578fc094cf101a6af2d638
+
+The admin program's client (`admin/uAdminClient.pas`) does all of it: `Call`
+pins, `CallSealed` seals a value, and the sealed values of an answer are
+opened and put there under their plain names before the caller sees it.
 
 ## Calls (all need an admin's pairing)
 
@@ -96,12 +156,12 @@ for a player's `/slice`, is not looked at for `/admin/...`.
 | `POST /admin/unpair?id=ID` | ends that pairing. Answer: the state; 404 no such pairing |
 | `POST /admin/pair/refuse` | the code offered is refused: the reader's confirm gets 403. Answer: the state |
 | `POST /admin/reader/pair?id=ID` | asks the reader ID (one of the state's `readers`) to pair: the server POSTs `/pair?client=<its name>&id=<its id>` to the reader, which shows its code. Answer: the state; 404 the reader is not heard now; 403 with the reader's own words, or when ID is paired to manage the server (delivery 29 - an id is anybody's to announce); 502 it was not reached, or answered more than 64 kB. The server waits up to 5 s for the reader to be reached and 5 s for its answer: the caller should wait longer than its usual time (the admin program: 12 s) |
-| `POST /admin/reader/confirm?id=ID&code=NNNNNN` | sends the reader the code it shows (`/pair/confirm`), keeps the token the reader answers under the reader's id, role `reader`. Answer: the state; 403 with the reader's words (wrong code, refused, ask again), or when the reader was not asked first (`/admin/reader/pair`, at most 5 minutes before) or is heard at another address or port than it was asked at - the code goes only where it was asked for; 404; 502 also when the reader's token is shorter than 16 characters |
-| `POST /admin/site/activate?key=K` (`&label=L`, `&newid=1`) | the one-time key of the site's "Make a key": the server registers itself if it has not (as L, when given), and joins the account. Answer: the state; 403 with the site's words; **409** when the site knows the server's id already and the server no longer has the key the site gave for it - only a new id helps, and with it EVERY pairing is dropped: nothing is changed, and the call is made again with `newid=1` when the owner says so (delivery 29 - it was done unasked). The server asks the link site, up to three calls of 15 s + 15 s each: the caller waits (the admin program: 60 s) |
-| `POST /admin/site/code` (`&label=L`) | a code for the OWNER TO TYPE ON THE SITE, signed in - the way in for a server with a screen (bookpanel, delivery 59), as the admin program's "Join my account". The server registers itself first if it has not (as L, else its label). Answer: `{"ok":true,"code":"ABCD-EFGH","url":<the site with the code in it, for a QR code>,"site":"link.epubunum.com","expiresIn":<s>,"interval":<s>}`. The code is never logged. A new code ends the one before. 409 an account has the server already (kept so) - or as activate's 409; 429 too many codes asked for (the site's: a few an hour); 502 the site not reached or not trusted; 403 its other refusals. Wait as for activate |
+| `POST /admin/reader/confirm?id=ID&code=NNNNNN` (signed: `codeSealed=` in place of `code=`, delivery 65) | sends the reader the code it shows (`/pair/confirm`), keeps the token the reader answers under the reader's id, role `reader`. Answer: the state; 403 with the reader's words (wrong code, refused, ask again - one line of them, 80 characters at most: delivery 65), or when the reader was not asked first (`/admin/reader/pair`, at most 5 minutes before) or is heard at another address or port than it was asked at - the code goes only where it was asked for; 404; 502 also when the reader's token is shorter than 16 characters |
+| `POST /admin/site/activate?key=K` (`&label=L`, `&newid=1`; signed: `keySealed=` in place of `key=`, delivery 65) | the one-time key of the site's "Make a key": the server registers itself if it has not (as L, when given), and joins the account. Answer: the state; 403 with the site's words; **409** when the site knows the server's id already and the server no longer has the key the site gave for it - only a new id helps, and with it EVERY pairing is dropped: nothing is changed, and the call is made again with `newid=1` when the owner says so (delivery 29 - it was done unasked). The server asks the link site, up to three calls of 15 s + 15 s each: the caller waits (the admin program: 60 s) |
+| `POST /admin/site/code` (`&label=L`) | a code for the OWNER TO TYPE ON THE SITE, signed in - the way in for a server with a screen (bookpanel, delivery 59), as the admin program's "Join my account". The server registers itself first if it has not (as L, else its label). Answer: `{"ok":true,"code":"ABCD-EFGH","url":<the site with the code in it, for a QR code>,"site":"link.epubunum.com","expiresIn":<s>,"interval":<s>}` - to a signed call `codeSealed` and `urlSealed` in place of `code` and `url` (delivery 65: whoever types the code on the site first has the server in their account). The code is never logged. A new code ends the one before. 409 an account has the server already (kept so) - or as activate's 409; 429 too many codes asked for (the site's: a few an hour); 502 the site not reached or not trusted; 403 its other refusals. Wait as for activate |
 | `POST /admin/site/check` | whether an account has the server now: the site asked once (status.php), the answer kept, a change logged ("joined the account (by its code)"). Ask every `interval` s while the code is shown. Answer: the state (`site.claimed`); 502 the site not reached - nothing changed |
 | `POST /admin/site/leave` | the server leaves its account (release.php); it stays known to the site and may join another (a code, or a key). Pairings already made stay; tickets are refused until it is in an account again. Answer: the state; 502 not reached |
-| `POST /admin/token?new=1` (or `new=0`) | the admin token made again - `{"ok":true,"token":"..."}`, the only answer it is ever in - or taken away (`{"ok":true}`). 400 when `new` is neither (delivery 29 - without it the token was taken away) |
+| `POST /admin/token?new=1` (or `new=0`) | the admin token made again - `{"ok":true,"token":"..."}`, the only answer it is ever in (`tokenSealed` to a signed call, delivery 65) - or taken away (`{"ok":true}`). 400 when `new` is neither (delivery 29 - without it the token was taken away) |
 | `GET /admin/log?from=N` | `{"ok":true,"lines":[...],"next":M}`: the log from line N (the last 1000 are kept); ask from M next time |
 
 ### The state
@@ -120,6 +180,11 @@ for a player's `/slice`, is not looked at for `/admin/...`.
      "hearing":<UDP 47820 is listened on>,
      "pairing":null | {"client":"<id>","name":"...","code":"NNNNNN","seconds":<left>}}
 
+To a signed call `pairing` has `codeSealed` in place of `code` (delivery
+65). `uptime`, `seconds`, the wait after wrong codes and how long a reader
+is heard go by the system's steady clock since delivery 65 (not the wall's,
+which summer time and a clock set after the start move).
+
 `books` counts the `.epub` files of the folders and their sub folders; a
 name that begins with a dot is left out, a file's or a folder's (delivery
 29 - a Mac's `._Title.epub`, `.Trash-1000`), and is not served either.
@@ -133,7 +198,8 @@ minute is made again behind the answer, for a later one.
 `how` of a pairing made so is `"its code"`.
 
 No token is ever in an answer except the one a pairing call of link 1
-gives its caller, and `/admin/token?new=1`'s.
+gives its caller, and `/admin/token?new=1`'s - sealed, when the call was
+signed.
 
 ## The command line (delivery 28)
 

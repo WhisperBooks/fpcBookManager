@@ -45,11 +45,16 @@ if [ "$1" = "--uninstall" ]; then
     systemctl disable --now bookpanel 2>/dev/null || true
     rm -f "$UNIT" "$BIN"
     systemctl daemon-reload
-    echo "bookpanel removed (each user's ~/.config/bookpanel is left)"
+    echo "bookpanel removed (each user's ~/.config/bookpanel is left; so are the backlight's udev rule,"
+    echo "/etc/udev/rules.d/90-backlight.rules - fpcReader's too - and the user's groups)"
     exit 0
 fi
 if [ "$1" = "--user" ] && [ -n "$2" ]; then
     RUNAS=$2
+elif [ -n "$1" ]; then
+    # (delivery 65: anything else was passed over, and "--uninstal" installed)
+    echo "install.sh takes --user NAME or --uninstall, not: $*" >&2
+    exit 1
 fi
 if [ -z "$RUNAS" ] || [ "$RUNAS" = root ]; then
     echo "name the user it runs as: sudo sh install.sh --user NAME" >&2
@@ -86,9 +91,18 @@ fi
 REBOOT=""
 if [ -n "$HYPERPIXEL" ]; then
     echo "== HyperPixel 4 (its overlay is in $CONFIG): the backlight to the video group"
-    echo 'SUBSYSTEM=="backlight", RUN+="/bin/chgrp video /sys%p/brightness", RUN+="/bin/chmod g+w /sys%p/brightness"' \
-        > /etc/udev/rules.d/90-backlight.rules
-    udevadm trigger --subsystem-match=backlight 2>/dev/null || true
+    # fpcReader's rule, under fpcReader's name - written when it is not there
+    # or is this very rule; a file of that name with something else in it is
+    # somebody's own and is left as it is (delivery 65: it was written over)
+    RULE='SUBSYSTEM=="backlight", RUN+="/bin/chgrp video /sys%p/brightness", RUN+="/bin/chmod g+w /sys%p/brightness"'
+    RULES=/etc/udev/rules.d/90-backlight.rules
+    if [ ! -e "$RULES" ] || [ "$(cat "$RULES")" = "$RULE" ]; then
+        echo "$RULE" > "$RULES"
+        udevadm trigger --subsystem-match=backlight 2>/dev/null || true
+    else
+        echo "($RULES is there with other rules in it: left as it is - the panel dims the backlight only" >&2
+        echo " when the video group may write /sys/class/backlight/*/brightness)" >&2
+    fi
 elif command -v raspi-config >/dev/null 2>&1; then
     echo "== SPI (the Display HAT Mini)"
     if [ "$(raspi-config nonint get_spi)" != 0 ]; then
@@ -104,8 +118,16 @@ for G in spi gpio video render input; do
     fi
 done
 
-# the Python panel's venv and files (deliveries 49 - 50)
-rm -rf /opt/bookpanel
+# the Python panel's venv and files (deliveries 49 - 50) - when that is what
+# is there: a folder of that name without a Python venv in it is somebody
+# else's and is left (delivery 65: it was removed whatever it held)
+if [ -d /opt/bookpanel ]; then
+    if [ -n "$(find /opt/bookpanel -maxdepth 3 -name pyvenv.cfg 2>/dev/null | head -n 1)" ]; then
+        rm -rf /opt/bookpanel
+    else
+        echo "(/opt/bookpanel is there and is not the Python panel's - no venv in it: left as it is)" >&2
+    fi
+fi
 
 echo "== the service"
 cat > "$UNIT" <<EOF

@@ -50,7 +50,10 @@ function CheckClaimed(ASettings: TSettings): Boolean;
   join another). Pairings already made stay. Raises ELinkSite. BLOCKS. }
 procedure LeaveAccount(ASettings: TSettings);
 { Asks the site whether an account has the server and keeps the answer;
-  a site that is not reached changes nothing. BLOCKS. }
+  a site that is not reached changes nothing. BLOCKS - and waits for an
+  activation that is on its way (delivery 65: its answer, asked for before
+  the activation and come after it, said "no account" over the one just
+  joined - tickets were refused until the next start). }
 procedure AskClaimed(ASettings: TSettings);
 
 { AskClaimed in a thread of its own (freed when done): the start does
@@ -279,7 +282,8 @@ begin
   end;
 end;
 
-procedure AskClaimed(ASettings: TSettings);
+{ AskClaimed's work; ActivateLock is held. }
+procedure AskClaimedLocked(ASettings: TSettings);
 var
   Site: TLinkSite;
   Others: TLinkSiteInstalls;
@@ -327,6 +331,18 @@ begin
     end;
   finally
     Site.Free;
+  end;
+end;
+
+procedure AskClaimed(ASettings: TSettings);
+begin
+  // one question to the site at a time, as every other one here: what is
+  // read, asked and kept is one step (delivery 65)
+  ActivateLock.Enter;
+  try
+    AskClaimedLocked(ASettings);
+  finally
+    ActivateLock.Leave;
   end;
 end;
 

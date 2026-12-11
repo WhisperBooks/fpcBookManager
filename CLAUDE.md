@@ -66,7 +66,14 @@ notes/Admin-protocol.md.
   published field of the same type, every event named there a method.
 - SECRETS: a token, the link site's key, a pairing code or an activation
   key is never logged, never printed (but --admin-token's own line) and
-  never in an answer other than the one that hands it over.
+  never in an answer other than the one that hands it over. AND NEVER IN
+  THE CLEAR ON THE NETWORK IN AN /admin/ CALL OR ITS ANSWER (delivery 65):
+  the link signs, it hides nothing - the server puts a secret into an
+  answer with AddSecret and reads one of a call with SecretOf (uServer),
+  a client sends one with CallSealed (uAdminClient, TPanelClient); a new
+  secret value gets a row in notes/Admin-protocol.md's table. A LOG LINE
+  IS ONE LINE: what somebody else said goes through Tidy before it is
+  kept, shown or logged (uLog scrubs control characters besides).
 - WHAT A CALLER SAYS IS CHECKED BEFORE IT IS USED: two numbers of a
   caller are never added before they are checked; a path is served only
   when it is an .epub inside a book folder; a role comes from the link
@@ -102,7 +109,11 @@ paths from the repository's root. Never commit or push.
   `dbus-daemon --system --fork` and `avahi-daemon -D --no-rlimits` runs
   Bonjour. Compile and run there before delivering what Linux runs; say
   what was seen there and what still wants the Pi (aarch64), Windows or the
-  admin program (no Lazarus there).
+  admin program (no Lazarus there - UNTIL DELIVERY 65: `apt-get install
+  lcl-utils-3.0 lcl-gtk2-3.0 lcl-units-3.0 lazarus-src-3.0` (Ubuntu
+  noble's Lazarus 3.0) and, in admin/, `lazbuild --ws=gtk2
+  BookManagerAdmin.lpi` COMPILE AND LINK THE ADMIN PROGRAM for x86-64
+  Linux; it is not run there - no display).
 - MACOS IS COMPILED THERE TOO, UP TO THE ASSEMBLER (delivery 34) - every
   name and type checked, nothing linked (no Apple linker): `apt-get
   install fpc-source-3.2.2`, the sources copied to a writable folder; the
@@ -1969,4 +1980,64 @@ CLAUDE.md, common/uVersion.pas (64). Server, admin/, install.sh unchanged.
   paths (unchanged but for FindDisplay's order); a 32-bit build
   (KernelCheck's 16 not compiled here).
 
-Last number used: 64
+Delivery 65 (on top of 930b6d6 "code reviuew fixed"): THE WHOLE
+REPOSITORY'S CODE REVIEW (the owner 2026-12-11 21:37 "Code Review", then
+21:55 "fix + document in notes/code-review-20261211-02.md") - the note has
+every finding, what changed and what was seen. ADMIN PROGRAM, PANEL AND
+SERVER GO TOGETHER AGAIN: 65 on all three.
+Files: common/uLinkCommon.pas, common/uVersion.pas (65),
+server/uServer.pas, server/uSettings.pas, server/uReaders.pas,
+server/uLog.pas, server/uActivate.pas, server/uService.pas,
+server/linktest.lpr, admin/uAdminClient.pas, admin/uAdminMain.pas,
+panel/uPanelLink.pas, panel/uPanelUi.pas (PANEL_VERSION 0.0.65),
+panel/install.sh, panel/README.md, notes/Admin-protocol.md,
+notes/code-review-20261211-02.md (new), README.md, CLAUDE.md.
+- In short: a signed /admin/ call's address is PINNED (raw=<SHA-256 of the
+  address as sent>, last - the proof signs it un-escaped and fitted
+  another escaping, read as other values) and its secrets are SEALED with
+  the pairing's token (LinkSeal: the link site's key, a reader's code, the
+  pairing code in the state, the join code and its address, a new admin
+  token - all crossed the network in the clear); a server of 65 refuses a
+  signed /admin/ call that is not pinned (400), the admin program and a
+  remote panel of 65 refuse a server before 65 (ADMIN_SEALED_BUILD). The
+  command line and a local panel (X-Link-Token, 127.0.0.1) pin and seal
+  nothing. A proof of the admin token is taken ONCE (its nonce kept in the
+  settings, "adopted", with the token: the same /admin/adopt call sent
+  again paired a program anew after its pairing was ended). A reader's
+  words go through Tidy, and a log line is one line (they were logged
+  with their line ends and a terminal's escapes). macOS --install-service
+  has the USER make the log (root made it and chowned it by its name in
+  the user's folder). A body named and not sent is refused; 64
+  connections may wait (5); the pairing code's life, the wait after wrong
+  codes, uptime and the readers heard go by GetTickCount64 (the wall
+  clock); AskClaimed waits its turn (ActivateLock); the settings' save
+  looks at fsync and syncs the folder; install.sh refuses an argument it
+  does not know, leaves a 90-backlight.rules that is not this rule and an
+  /opt/bookpanel without a venv.
+- NOT changed, written down in the note: X-Link-Token is still taken for
+  /admin/ from any address (link 1 - a secret then goes plain; ASK the
+  owner whether 127.0.0.1 only); the same un-escaped proof for the
+  readers' calls (/book, /slice - epubunum's Link-protocol 12b, its to
+  change); uLibrary's and uSettings' wall-clock times (a list's age, a
+  pairing's idle time: shown, nothing decided by them); .DS_Store is
+  tracked (git rm --cached .DS_Store - a zip cannot); no tests in the
+  repository beyond linktest (the review's were Python, kept outside).
+- SEEN HERE (x86-64 Linux, FPC 3.2.2): the server -B, 2 hints (the
+  config file's), linktest with the seal's and the pin's vectors; the
+  panel -B (113 hints, 10 notes, as 64); THE ADMIN PROGRAM COMPILED AND
+  LINKED (Lazarus 3.0, gtk2 - no message from its own units; not run);
+  macOS aarch64 by tools/check-macos.sh: exit 0, no message. 37 checks
+  against the running server with a client written apart from this code
+  (Python: its seal and pin agree with LinkSeal / LinkPinTarget), a
+  stand-in link site and a stand-in reader - all passed; uAdminClient
+  itself against the server (adopt, a body, a sealed code to the reader,
+  the join code opened); bookpanel paired over the network (--adopt,
+  --check) and in --sim showing the pairing code it was sent sealed;
+  bookpanel local --check; strace of a save (fsync, rename, fsync).
+- NOT KNOWN UNTIL THE OWNER'S MACHINES: Windows (not compiled here: the
+  changes are in shared code, none in a Windows branch); the admin
+  program run (its Activate and reader's code now go through CallSealed);
+  the Mac's --install-service (sudo -u for the log: compiled, not run);
+  the Pi (aarch64, and 32-bit).
+
+Last number used: 65

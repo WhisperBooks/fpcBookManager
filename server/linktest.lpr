@@ -29,6 +29,9 @@ begin
   WriteLn('link 12c test vector (token):      ', LinkTicketToken(
     '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff',
     '6f1d2c3b-aaaa-4bbb-8ccc-0123456789ab', '9e8d7c6b-1111-4222-8333-444455556666'));
+  WriteLn('admin calls, a sealed value:       ', LinkSeal('0123456789abcdef0123456789abcdef',
+    '00112233445566778899aabbccddeeff', 'ffeeddccbbaa99887766554433221100', 'ask.key', 'ABCD-EFGH-JKMN'));
+  WriteLn('admin calls, a pinned address:     ', LinkPinTarget('/admin/browse?path=%2Fetc'));
   if LinkSelfTest(Why) then
   begin
     WriteLn('all right - link 2 can be spoken here');

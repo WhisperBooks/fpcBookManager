@@ -58,8 +58,10 @@ type
   TReaderHeard = record
     { Who and where. }
     Peer: TLinkPeer;
-    { When it was last heard. }
-    Seen: TDateTime;
+    { When it was last heard (GetTickCount64 - delivery 65: the system's
+      steady clock; by the wall's, an hour of summer time or a clock set
+      after the start dropped every reader, or kept one that had gone). }
+    Seen: QWord;
   end;
 
   { The readers heard. }
@@ -76,8 +78,8 @@ type
     { The reader last asked to pair, where it was then (Id '' = none):
       its code goes there and nowhere else (delivery 24). }
     FAsked: TLinkPeer;
-    { When it was asked. }
-    FAskedAt: TDateTime;
+    { When it was asked (GetTickCount64). }
+    FAskedAt: QWord;
     { A reader announced itself. }
     procedure Heard(const APeer: TLinkPeer);
     { A reader said goodbye - from the address it is heard at. }
@@ -113,7 +115,7 @@ type
 implementation
 
 uses
-  DateUtils, fphttpclient, uLinkCommon, uLog;
+  fphttpclient, uLinkCommon, uLog;
 
 const
   { What is said of an id a reader's pairing is not kept under. }
@@ -216,7 +218,7 @@ begin
         if FList[I].Peer.Host = APeer.Host then
         begin
           FList[I].Peer := APeer;
-          FList[I].Seen := Now;
+          FList[I].Seen := GetTickCount64;
         end;
         Known := True;
         Break;
@@ -227,7 +229,7 @@ begin
     begin
       SetLength(FList, Length(FList) + 1);
       FList[High(FList)].Peer := APeer;
-      FList[High(FList)].Seen := Now;
+      FList[High(FList)].Seen := GetTickCount64;
     end;
   finally
     FLock.Leave;
@@ -258,9 +260,11 @@ end;
 procedure TReaders.Prune;
 var
   I, K: Integer;
+  Tick: QWord;
 begin
+  Tick := GetTickCount64;
   for I := High(FList) downto 0 do
-    if SecondsBetween(Now, FList[I].Seen) > LINK_GONE_SECONDS then
+    if Tick - FList[I].Seen > QWord(LINK_GONE_SECONDS) * 1000 then
     begin
       for K := I to High(FList) - 1 do
         FList[K] := FList[K + 1];
@@ -355,11 +359,14 @@ begin
     raise EReader.Create(502, Format('"%s" answered %d', [APeer.Name, HttpStatus]));
   if (HttpStatus <> 200) or not JBool(Result, 'ok', True) then
   begin
-    Why := JStr(Result, 'error');
+    // the reader's own words (wrong code, refused, ask again in N s) - a
+    // stranger's: one line of them, 80 characters (delivery 65 - they went
+    // to the log and the admin program's window as they came, line ends
+    // and a terminal's escapes with them)
+    Why := Tidy(JStr(Result, 'error'));
     if Why = '' then
       Why := Format('"%s" answered %d', [APeer.Name, HttpStatus]);
     FreeAndNil(Result);
-    // the reader's own words (wrong code, refused, ask again in N s)
     raise EReader.Create(403, Why);
   end;
 end;
@@ -381,7 +388,7 @@ begin
   FLock.Enter;
   try
     FAsked := Peer;
-    FAskedAt := Now;
+    FAskedAt := GetTickCount64;
   finally
     FLock.Leave;
   end;
@@ -390,7 +397,7 @@ end;
 function TReaders.PairConfirm(const AId, ACode: string): string;
 var
   Peer, Asked: TLinkPeer;
-  AskedAt: TDateTime;
+  AskedAt: QWord;
   Answer: TJSONObject;
   Code, Token: string;
   I: Integer;
@@ -408,7 +415,7 @@ begin
   end;
   if not FSettings.ReaderMayTake(Peer.Id) then
     raise EReader.Create(403, NOT_A_READERS_ID);
-  if (Asked.Id <> AId) or (SecondsBetween(Now, AskedAt) > LINK_PAIR_MINUTES * 60) then
+  if (Asked.Id <> AId) or (GetTickCount64 - AskedAt > QWord(LINK_PAIR_MINUTES) * 60000) then
     raise EReader.Create(403, 'ask that reader to pair first ("Ask it to pair"), then type the code it shows');
   if (Asked.Host <> Peer.Host) or (Asked.Port <> Peer.Port) then
     raise EReader.Create(403, Format('"%s" is heard at %s:%d now, not at %s:%d where it was asked: ask it to ' +

@@ -26,6 +26,10 @@ const
   { The id of the pairing the admin token itself gives (link 1: the token
     sent as it is). }
   ADMIN_TOKEN_ID = 'admin-token';
+  { How many pairings one admin token makes (/admin/adopt, delivery 65):
+    the nonce of each is kept, so that its proof is taken once - then a new
+    token is wanted. }
+  ADOPT_NONCES_MOST = 256;
 
 type
   { A program paired with the server. }
@@ -80,6 +84,8 @@ type
     Folders: string;
     { The addresses announced to, a line each. }
     Direct: string;
+    { The nonces the admin token's proofs came with, a line each. }
+    Adopted: string;
     { The programs paired. }
     Paired: TPairings;
   end;
@@ -127,6 +133,11 @@ type
     FFolders: TStringList;
     { Addresses the announcements are also sent to. }
     FDirect: TStringList;
+    { The nonces of the proofs of the admin token that were taken
+      (/admin/adopt, delivery 65): none is taken twice. Kept; emptied when
+      the admin token or the server's id changes - a proof is made with
+      both, so the old ones are good for nothing then. }
+    FAdopted: TStringList;
     { The programs paired. }
     FPaired: TPairings;
     { Writes the file; the lock is held. }
@@ -194,8 +205,13 @@ type
     procedure NewId;
     { Whether an account has the server (kept). }
     procedure SetClaimed(AValue: Boolean);
-    { The admin token (kept; '' = none). }
+    { The admin token (kept; '' = none). The nonces of the old one's proofs
+      are forgotten. }
     procedure SetAdminToken(const AToken: string);
+    { A proof of the admin token came with ANonce and was good: True, and
+      the nonce kept, when it is the first time - False when a proof with it
+      was taken before, or the token has made ADOPT_NONCES_MOST pairings. }
+    function UseAdoptNonce(const ANonce: string): Boolean;
     { The command line's token (delivery 23; '' = not made yet). }
     function LocalToken: string;
     { The command line's token made when there is none (kept). }
@@ -272,6 +288,21 @@ const
   of Free Pascal 3.2.2 has no fpFsync): what was written to the file
   AHandle is on the disk when it comes back. }
 function SettingsSync(AHandle: Longint): Longint; cdecl; external 'c' name 'fsync';
+
+{ The folder AFolder's own entries on the disk (delivery 65): a rename is
+  one of them, and without this a power cut just after a save could bring
+  the old settings back - a pairing just made, gone. What a file system
+  does not do for a folder is no error. }
+procedure SyncFolder(const AFolder: string);
+var
+  Handle: cint;
+begin
+  Handle := fpOpen(PChar(AFolder), O_RDONLY, 0);
+  if Handle < 0 then
+    Exit;
+  SettingsSync(Handle);
+  fpClose(Handle);
+end;
 {$endif}
 
 function DefaultSettingsFile: string;
@@ -330,6 +361,7 @@ begin
   FLock := TCriticalSection.Create;
   FFolders := TStringList.Create;
   FDirect := TStringList.Create;
+  FAdopted := TStringList.Create;
   FFileName := ExpandFileName(AFileName);
   FPort := LINK_HTTP_PORT;
   FCodePairing := True;
@@ -369,6 +401,7 @@ begin
       FLocalToken := Trim(JStr(Root, 'localToken'));
       ReadStrings(Root, 'folders', FFolders);
       ReadStrings(Root, 'direct', FDirect);
+      ReadStrings(Root, 'adopted', FAdopted);
       A := Root.Find('paired', jtArray);
       if A <> nil then
         for I := 0 to A.Count - 1 do
@@ -424,6 +457,7 @@ destructor TSettings.Destroy;
 begin
   FFolders.Free;
   FDirect.Free;
+  FAdopted.Free;
   FLock.Free;
   inherited Destroy;
 end;
@@ -459,6 +493,8 @@ begin
       Root.Add('localToken', FLocalToken);
     Root.Add('folders', StringsJson(FFolders));
     Root.Add('direct', StringsJson(FDirect));
+    if FAdopted.Count > 0 then
+      Root.Add('adopted', StringsJson(FAdopted));
     A := TJSONArray.Create;
     Root.Add('paired', A);
     for I := 0 to High(FPaired) do
@@ -483,9 +519,12 @@ begin
     F := TFileStream.Create(Temp, fmCreate, &600);
     try
       F.WriteBuffer(Whole[1], Length(Whole));
-      // on the disk before it takes the old file's place
+      // on the disk before it takes the old file's place - and when it
+      // cannot be put there (a full or failing disk), the old file stays
+      // (delivery 65: what fsync said was not looked at)
       {$ifdef unix}
-      SettingsSync(F.Handle);
+      if SettingsSync(F.Handle) <> 0 then
+        raise Exception.CreateFmt('the settings could not be written to %s (not on the disk)', [Temp]);
       {$endif}
       {$ifdef windows}
       WinFlushFile(F.Handle);
@@ -497,6 +536,8 @@ begin
     fpChmod(Temp, &600);
     // rename(2) puts it in the old file's place in one step
     Moved := RenameFile(Temp, FFileName);
+    if Moved then
+      SyncFolder(ExtractFileDir(FFileName));
     {$else}
     {$ifdef windows}
     WideFrom := UTF8Decode(Temp);
@@ -528,6 +569,7 @@ begin
   Result.LocalToken := FLocalToken;
   Result.Folders := FFolders.Text;
   Result.Direct := FDirect.Text;
+  Result.Adopted := FAdopted.Text;
   Result.Paired := Copy(FPaired);
 end;
 
@@ -549,6 +591,7 @@ begin
     FLocalToken := AWas.LocalToken;
     FFolders.Text := AWas.Folders;
     FDirect.Text := AWas.Direct;
+    FAdopted.Text := AWas.Adopted;
     FPaired := Copy(AWas.Paired);
     raise;
   end;
@@ -803,6 +846,8 @@ begin
     FSiteKey := '';
     FClaimed := False;
     SetLength(FPaired, 0);
+    // (a proof of the admin token names the id: the old ones are no proofs)
+    FAdopted.Clear;
     SaveOrUndo(Was);
   finally
     FLock.Leave;
@@ -859,7 +904,31 @@ begin
   FLock.Enter;
   try
     Was := State;
+    if FAdminToken <> Trim(AToken) then
+      FAdopted.Clear;
     FAdminToken := Trim(AToken);
+    SaveOrUndo(Was);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TSettings.UseAdoptNonce(const ANonce: string): Boolean;
+var
+  Was: TSettingsState;
+  Nonce: string;
+begin
+  Nonce := LowerCase(Trim(ANonce));
+  if Nonce = '' then
+    Exit(False);
+  FLock.Enter;
+  try
+    // looked for and kept in one step: two at once are taken once
+    Result := (FAdopted.IndexOf(Nonce) < 0) and (FAdopted.Count < ADOPT_NONCES_MOST);
+    if not Result then
+      Exit;
+    Was := State;
+    FAdopted.Add(Nonce);
     SaveOrUndo(Was);
   finally
     FLock.Leave;

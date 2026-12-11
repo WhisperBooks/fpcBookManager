@@ -5,6 +5,13 @@
   Never a token, a key or a pairing code in a line. Any thread may
   write.
 
+  A LINE IS ONE LINE (delivery 65): every control character of a line is
+  written as a blank, whoever's words they are. A reader's reason for
+  refusing a code came with line ends and a terminal's escapes in it and
+  was logged as it was - the log then showed a line "admin: ... made a new
+  admin token" that nobody had written, and cleared the terminal it was
+  read in.
+
   THE CONSOLE IS WRITTEN BY A THREAD OF ITS OWN (delivery 29). A line was
   written to it by whoever logged, with the log's lock held: a console
   that takes nothing - text marked with the mouse in a Windows console
@@ -153,9 +160,14 @@ end;
 procedure Log(const ALine: string);
 var
   S: string;
+  I: Integer;
   Direct: Boolean;
 begin
   S := FormatDateTime('yyyy-mm-dd hh:nn:ss', Now) + '  ' + ALine;
+  // one line, and nothing a terminal acts on (delivery 65)
+  for I := 1 to Length(S) do
+    if (S[I] < ' ') or (S[I] = #127) then
+      S[I] := ' ';
   Direct := False;
   Lock.Enter;
   try

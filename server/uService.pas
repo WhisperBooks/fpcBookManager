@@ -365,21 +365,20 @@ begin
   end;
 end;
 
-{ The log file made (as AUser's, user and group AUid / AGid) where it is
-  not there yet: launchd writes to it as that user. }
-procedure MakeLog(const ALog: string; AUid, AGid: Integer);
+{ The log file made where it is not there yet - BY AUser, not by root
+  (delivery 65): launchd writes to it as that user. Root made it, and then
+  gave it to the user and set its mode by its NAME, in a folder that is the
+  user's: a link put there under the log's name (--user NAME, another
+  account) had root hand over whatever file the link led to. What the user
+  makes for itself is the user's from its first byte, and a link is
+  followed with the user's rights only. }
+procedure MakeLog(const ALog, AUser: string);
 var
-  F: THandle;
+  Output: string;
 begin
-  ForceDirectories(ExtractFileDir(ALog));
-  if not FileExists(ALog) then
-  begin
-    F := FileCreate(ALog);
-    if F <> THandle(-1) then
-      FileClose(F);
-  end;
-  fpChown(ALog, AUid, AGid);
-  fpChmod(ALog, &644);
+  // (root may be anybody: sudo asks for nothing)
+  Run('/usr/bin/sudo', ['-u', AUser, '/bin/mkdir', '-p', ExtractFileDir(ALog)], Output);
+  Run('/usr/bin/sudo', ['-u', AUser, '/usr/bin/touch', ALog], Output);
 end;
 {$endif}
 
@@ -392,7 +391,7 @@ var
 {$ifdef darwin}
 var
   User, Output, Exe, Config, Home, Log: string;
-  Uid, Gid, Tries: Integer;
+  Tries: Integer;
   L: TStringList;
 {$endif}
 begin
@@ -437,17 +436,13 @@ begin
     raise Exception.Create('say which user it runs as: --user NAME (not root - the server only reads the books)');
   if not Run('/usr/bin/id', ['-u', User], Output) then
     raise Exception.CreateFmt('there is no user %s', [User]);
-  Uid := StrToIntDef(Output, -1);
-  Run('/usr/bin/id', ['-g', User], Output);
-  Gid := StrToIntDef(Output, -1);
   Home := HomeOf(User);
   Exe := ThisProgram;
   Config := '';
   if AConfig <> '' then
     Config := ExpandFileName(AConfig);
   Log := IncludeTrailingPathDelimiter(Home) + SERVICE_LOG;
-  if (Uid >= 0) and (Gid >= 0) then
-    MakeLog(Log, Uid, Gid);
+  MakeLog(Log, User);
   // one that runs already (installed before) goes first - not loaded is
   // no error
   if FileExists(SERVICE_PLIST) then

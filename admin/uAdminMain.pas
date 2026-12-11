@@ -1205,7 +1205,9 @@ begin
     Exit;
   // read before a dialog can let the poll run (delivery 8)
   Typed := Trim(EditActivate.Text);
-  CallPath := '/admin/site/activate?key=' + UrlEncode(Typed);
+  // the key goes SEALED (delivery 65): it is the way into the owner's
+  // account at the site, and went in the clear in the call's address
+  CallPath := '/admin/site/activate';
   // twice at most: the second time with the owner's yes to a new id
   for Turn := 1 to 2 do
   begin
@@ -1216,7 +1218,7 @@ begin
         // the server asks the link site itself: it is given the site's time
         // (delivery 29 - it had 4 s, and the window said "not reached" of
         // a server that then joined the account)
-        Status := FClient.Call('POST', CallPath, '', ADMIN_TIMEOUT_SITE);
+        Status := FClient.CallSealed('POST', CallPath, 'key', Typed, ADMIN_TIMEOUT_SITE);
         try
           ShowStatus(Status);
           EditActivate.Text := '';
@@ -1252,7 +1254,7 @@ begin
     end;
     if (FClient = nil) or not FAdmin then
       Exit;
-    CallPath := CallPath + '&newid=1';
+    CallPath := CallPath + '?newid=1';
   end;
 end;
 
@@ -1431,8 +1433,9 @@ begin
     Exit;
   end;
   try
-    Status := FClient.Call('POST', '/admin/reader/confirm?id=' + UrlEncode(FAskedReader) + '&code=' +
-      UrlEncode(Code), '', ADMIN_TIMEOUT_READER);
+    // the code goes sealed (delivery 65): it pairs with the reader
+    Status := FClient.CallSealed('POST', '/admin/reader/confirm?id=' + UrlEncode(FAskedReader), 'code', Code,
+      ADMIN_TIMEOUT_READER);
     try
       ShowStatus(Status);
     finally

@@ -199,7 +199,11 @@ in the admin program locks the panel out until `--adopt` again. The
 admin token itself is not kept; `bookmanagerd --admin-token` may be run
 again or the token taken away - the panel's pairing stays.
 
-Needs bookmanagerd build 28 or later.
+Needs bookmanagerd build 28 or later on the same Pi - and build 65 or
+later for a server on another computer (delivery 65: over the network the
+panel pins the address of each call and seals a reader's code on its way
+out; the pairing code and the link site's join code come to it sealed -
+notes/Admin-protocol.md. Panel and server go together there: 65 on both).
 
 ## Building
 
@@ -241,10 +245,11 @@ For the display:
 It installs `libfreetype-dev` and the DejaVu fonts, builds `bookpanel`
 with your `fpc` (as the folder's owner) and puts it in `/usr/local/bin`.
 With the HyperPixel's overlay in config.txt it writes the backlight's udev
-rule and leaves SPI alone; else it turns SPI on (a reboot when it was
+rule (not over a `90-backlight.rules` that holds something else - delivery
+65) and leaves SPI alone; else it turns SPI on (a reboot when it was
 off). It puts the user in the groups `spi`, `gpio`, `video`, `render` and
-`input`, takes away what the Python panel left (`/opt/bookpanel`), and
-makes the service `bookpanel` - started with the Pi, as that user,
+`input`, takes away what the Python panel left (`/opt/bookpanel` - when a
+Python venv is in it), and makes the service `bookpanel` - started with the Pi, as that user,
 started again when it fails (but not after "display not found" or "in
 use" - "not found" only after the 20 s look at boot, above):
 

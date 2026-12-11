@@ -21,7 +21,7 @@ uses
 
 const
   { The panel's version: the build of the repository it came with. }
-  PANEL_VERSION = '0.0.64';
+  PANEL_VERSION = '0.0.65';
 
 type
   TPanel = class;
@@ -60,6 +60,10 @@ type
       long it may take (ms). }
     Method, Path, Body: string;
     Timeout: Integer;
+    { A secret of the call ('' = none; delivery 65 - the code a reader
+      shows): SealValue goes as the value SealName of the address - sealed,
+      when the server is on another computer (TPanelClient.CallSealed). }
+    SealName, SealValue: string;
     { The words shown while the user waits ('' = in the background). }
     Words: string;
     { What is done with the answer, with what. }
@@ -473,7 +477,10 @@ begin
       Continue;
     end;
     try
-      Job.Answer := Job.Client.Call(Job.Method, Job.Path, Job.Body, Job.Timeout);
+      if Job.SealName <> '' then
+        Job.Answer := Job.Client.CallSealed(Job.Method, Job.Path, Job.SealName, Job.SealValue, Job.Timeout)
+      else
+        Job.Answer := Job.Client.Call(Job.Method, Job.Path, Job.Body, Job.Timeout);
     except
       on E: EPanelNotPaired do
       begin
@@ -1149,8 +1156,12 @@ begin
         Code := '';
         for I := 0 to 5 do
           Code := Code + IntToStr(FDigits[I]);
-        Job := TPanelJob.Create('POST', '/admin/reader/confirm?id=' + UrlEncode(FRid) + '&code=' + Code,
-          jaReaderPaired, 'Sending the code to ' + FName + '...');
+        // (the code is the job's secret: sealed on its way to a server on
+        // another computer - delivery 65)
+        Job := TPanelJob.Create('POST', '/admin/reader/confirm?id=' + UrlEncode(FRid), jaReaderPaired,
+          'Sending the code to ' + FName + '...');
+        Job.SealName := 'code';
+        Job.SealValue := Code;
         Job.A2 := FName;
         Job.Timeout := ADMIN_TIMEOUT_READER;
         Job.FailTitle := 'Not paired';

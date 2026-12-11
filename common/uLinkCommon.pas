@@ -280,8 +280,53 @@ function LinkControlProof(const ALocalToken, AServerId, ANonce, AAddress: string
   @returns(the digest) }
 function LinkBodyDigest(const ABody: string): string;
 
+{ A signed /admin/ call's address with what pins it added (delivery 65):
+  raw=<SHA-256 of the address as it is sent, up to this value>, as its last
+  value. The link's proof signs the address UN-ESCAPED (12b), so one proof
+  fits every other escaping of it - "a=1%26b%3D2" and "a=1&b=2" - which the
+  server reads as other values; with the bytes sent named in the address
+  itself, only the address the caller wrote is taken.
+  @param(ATarget  the path and query, as they will be sent)
+  @returns(the address to send, and to sign) }
+function LinkPinTarget(const ATarget: string): string;
+
+{ Whether an address ends with raw=<the SHA-256 of all that is before it>
+  (LinkPinTarget) - looked at as the bytes that came, never decoded.
+  @param(ATarget  the path and query as they came)
+  @returns(True when it is pinned, and to these bytes) }
+function LinkTargetPinned(const ATarget: string): Boolean;
+
+{ A secret sealed for a signed /admin/ call or its answer (delivery 65): the
+  link signs a call and hides nothing, and a pairing code, a join code, an
+  activation key or an admin token is read by whoever listens on the
+  network. The text's bytes XOR HMAC(token, "bookmanagerd seal key <session>
+  <nonce> <what> <block>") (32 bytes a block, counted from 0), as hex; a
+  dot; and the first 32 hex digits of HMAC(token, "bookmanagerd seal tag
+  <session> <nonce> <what> <that hex>"). The call's nonce is used once and
+  AWhat says which value of the call it is ("ask.key", "answer.code"), so no
+  key is made twice.
+  @param(AToken  the pairing's token)
+  @param(ASession  the call's session)
+  @param(ANonce  the call's nonce)
+  @param(AWhat  which value: no blanks in it)
+  @param(AText  the secret)
+  @returns(the sealed text: hex digits, a dot, hex digits) }
+function LinkSeal(const AToken, ASession, ANonce, AWhat, AText: string): string;
+
+{ A sealed text opened (LinkSeal): False when it is not one, or was not
+  sealed with this token for this call and this value.
+  @param(AToken  the pairing's token)
+  @param(ASession  the call's session)
+  @param(ANonce  the call's nonce)
+  @param(AWhat  which value)
+  @param(ASealed  what came)
+  @param(AText  the secret ('' when the answer is False))
+  @returns(True when it was opened) }
+function LinkUnseal(const AToken, ASession, ANonce, AWhat, ASealed: string; out AText: string): Boolean;
+
 { Checks the link's HMACs against epubunum's notes/Link-protocol.md test
-  vectors (12a, 12c), after uSha256's own.
+  vectors (12a, 12c), after uSha256's own - and the admin calls' seal and
+  pin (delivery 65) against theirs, in notes/Admin-protocol.md.
   @param(AWhy  the first that failed)
   @returns(True when all are right) }
 function LinkSelfTest(out AWhy: string): Boolean;
@@ -854,6 +899,117 @@ begin
   Result := Sha256Hex(ABody);
 end;
 
+const
+  { What pins an address is its last value: this name, '=', 64 hex digits. }
+  PIN_NAME = 'raw=';
+  { How many characters that is, with the '?' or '&' before it. }
+  PIN_LENGTH = 1 + 4 + 64;
+
+function LinkPinTarget(const ATarget: string): string;
+begin
+  if Pos('?', ATarget) > 0 then
+    Result := ATarget + '&' + PIN_NAME + Sha256Hex(ATarget)
+  else
+    Result := ATarget + '?' + PIN_NAME + Sha256Hex(ATarget);
+end;
+
+function LinkTargetPinned(const ATarget: string): Boolean;
+var
+  Before: Integer;
+begin
+  Result := False;
+  Before := Length(ATarget) - PIN_LENGTH;
+  if Before < 1 then
+    Exit;
+  if not (ATarget[Before + 1] in ['?', '&']) or (Copy(ATarget, Before + 2, Length(PIN_NAME)) <> PIN_NAME) then
+    Exit;
+  // (the '?' is the address's first one: what is before it is the path)
+  if (ATarget[Before + 1] = '?') and (Pos('?', ATarget) <> Before + 1) then
+    Exit;
+  Result := SameSecret(LowerCase(Copy(ATarget, Length(ATarget) - 63, 64)), Sha256Hex(Copy(ATarget, 1, Before)));
+end;
+
+{ The bytes a text of hex digits stands for; False when it is not one (an
+  odd length, another character). }
+function HexToBytes(const AHex: string; out ABytes: string): Boolean;
+var
+  I, V: Integer;
+begin
+  Result := False;
+  ABytes := '';
+  if Odd(Length(AHex)) then
+    Exit;
+  SetLength(ABytes, Length(AHex) div 2);
+  for I := 1 to Length(ABytes) do
+  begin
+    if not (AHex[I * 2 - 1] in ['0'..'9', 'a'..'f', 'A'..'F']) or
+      not (AHex[I * 2] in ['0'..'9', 'a'..'f', 'A'..'F']) or not TryStrToInt('$' + Copy(AHex, I * 2 - 1, 2), V) then
+    begin
+      ABytes := '';
+      Exit;
+    end;
+    ABytes[I] := Chr(V);
+  end;
+  Result := True;
+end;
+
+{ AText's bytes XOR the seal's key for this call and this value (LinkSeal):
+  the same call seals and opens. }
+function SealXor(const AToken, ASession, ANonce, AWhat, AText: string): string;
+var
+  I, Block: Integer;
+  Key: string;
+begin
+  Result := AText;
+  Key := '';
+  for I := 1 to Length(AText) do
+  begin
+    if (I - 1) mod 32 = 0 then
+    begin
+      Block := (I - 1) div 32;
+      // (a hash's 64 hex digits always are 32 bytes)
+      HexToBytes(LinkHmac(LowerCase(AToken), 'bookmanagerd seal key ' + LowerCase(ASession) + ' ' +
+        LowerCase(ANonce) + ' ' + AWhat + ' ' + IntToStr(Block)), Key);
+    end;
+    Result[I] := Chr(Ord(AText[I]) xor Ord(Key[(I - 1) mod 32 + 1]));
+  end;
+end;
+
+{ The seal's tag over the hex of what was sealed (LinkSeal). }
+function SealTag(const AToken, ASession, ANonce, AWhat, AHex: string): string;
+begin
+  Result := Copy(LinkHmac(LowerCase(AToken), 'bookmanagerd seal tag ' + LowerCase(ASession) + ' ' +
+    LowerCase(ANonce) + ' ' + AWhat + ' ' + AHex), 1, 32);
+end;
+
+function LinkSeal(const AToken, ASession, ANonce, AWhat, AText: string): string;
+var
+  Hex: string;
+begin
+  Hex := BytesToHex(SealXor(AToken, ASession, ANonce, AWhat, AText));
+  Result := Hex + '.' + SealTag(AToken, ASession, ANonce, AWhat, Hex);
+end;
+
+function LinkUnseal(const AToken, ASession, ANonce, AWhat, ASealed: string; out AText: string): Boolean;
+var
+  P: Integer;
+  Hex, Bytes: string;
+begin
+  Result := False;
+  AText := '';
+  P := Pos('.', ASealed);
+  if (AToken = '') or (P = 0) then
+    Exit;
+  Hex := LowerCase(Copy(ASealed, 1, P - 1));
+  // the tag first: nothing is made of a text that is not the caller's
+  if not SameSecret(LowerCase(Copy(ASealed, P + 1, MaxInt)), SealTag(AToken, ASession, ANonce, AWhat, Hex)) then
+    Exit;
+  if not HexToBytes(Hex, Bytes) then
+    Exit;
+  AText := SealXor(AToken, ASession, ANonce, AWhat, Bytes);
+  Result := True;
+end;
+
 { TCappedStream }
 
 constructor TCappedStream.Create(AMost: Int64);
@@ -904,6 +1060,38 @@ begin
     '7a3591828e83e390705c261ccb03383deac9cbced6f1044789b8ab12915b8ccf' then
   begin
     AWhy := 'the link''s pairing proof (Link-protocol 12c) is not its test vector';
+    Exit;
+  end;
+  // the admin calls' own (notes/Admin-protocol.md, delivery 65): a seal of
+  // one block and one of two, opened again, and an address pinned
+  if (LinkSeal('0123456789abcdef0123456789abcdef', '00112233445566778899aabbccddeeff',
+    'ffeeddccbbaa99887766554433221100', 'ask.key', 'ABCD-EFGH-JKMN') <>
+    'f249d28439ad1740e7b45917f313.7949835746578fc094cf101a6af2d638') or
+    (LinkSeal('0123456789abcdef0123456789abcdef', '00112233445566778899aabbccddeeff',
+    'ffeeddccbbaa99887766554433221100', 'answer.url', 'https://link.epubunum.com/?code=ABCD-EFGH') <>
+    '82d43dc10faf02888c536231f6c418787f166d77bac9d61486a8c33d6ce7e250c57835dd8f3dd47a35.' +
+    'adc4bfa34f928ef35a671c22d37c8d3b') then
+  begin
+    AWhy := 'a sealed value (Admin-protocol) is not its test vector';
+    Exit;
+  end;
+  if not LinkUnseal('0123456789abcdef0123456789abcdef', '00112233445566778899aabbccddeeff',
+    'ffeeddccbbaa99887766554433221100', 'ask.key', 'f249d28439ad1740e7b45917f313.7949835746578fc094cf101a6af2d638',
+    Token) or (Token <> 'ABCD-EFGH-JKMN') or
+    LinkUnseal('0123456789abcdef0123456789abcdef', '00112233445566778899aabbccddeeff',
+    'ffeeddccbbaa99887766554433221100', 'ask.code', 'f249d28439ad1740e7b45917f313.7949835746578fc094cf101a6af2d638',
+    Token) then
+  begin
+    AWhy := 'a sealed value (Admin-protocol) does not open as it should';
+    Exit;
+  end;
+  if (LinkPinTarget('/admin/browse?path=%2Fetc') <>
+    '/admin/browse?path=%2Fetc&raw=81ec2f8878ab12db742b3a8e68d0a46a45c144830160affcafeb63f20bf18256') or
+    not LinkTargetPinned(LinkPinTarget('/admin/status')) or
+    LinkTargetPinned('/admin/browse?path=/etc&raw=' +
+    '81ec2f8878ab12db742b3a8e68d0a46a45c144830160affcafeb63f20bf18256') then
+  begin
+    AWhy := 'a pinned address (Admin-protocol) is not its test vector';
     Exit;
   end;
   AWhy := '';

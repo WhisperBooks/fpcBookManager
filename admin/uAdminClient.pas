@@ -21,7 +21,17 @@
   A signed call's BODY is named in its address (delivery 29): body=<its
   SHA-256>, added by Call - the proof signs the address, so the body is
   the one that was sent or the server refuses it. An answer is read to
-  ANSWER_MOST bytes and no further. *)
+  ANSWER_MOST bytes and no further.
+
+  A signed call's ADDRESS IS PINNED (delivery 65): raw=<SHA-256 of the
+  address as sent>, its last value (uLinkCommon.LinkPinTarget) - the proof
+  signs the address un-escaped, and fitted another escaping of it too. And
+  WHAT IS SECRET IS SEALED with the pairing's token (LinkSeal): a value
+  sent with CallSealed (the link site's key, a reader's code), and the
+  values of an answer whose names end in "Sealed" (a pairing code, the
+  site's join code, an admin token) - opened here, so that whoever reads
+  the answer finds them under their plain names. Before 65 they crossed
+  the network in the clear, signed and readable. *)
 unit uAdminClient;
 
 {$mode objfpc}{$H+}
@@ -44,8 +54,13 @@ const
     answer, each), ms. }
   ADMIN_TIMEOUT_SITE = 60000;
   { The first build of bookmanagerd that takes this program's link 2:
-    signed /admin/ calls, /admin/adopt, a ticket's nonce for the admin. }
+    signed /admin/ calls, /admin/adopt, a ticket's nonce for the admin - and
+    answers the command line's question (/info?control=), which is all a
+    panel on the server's own computer needs. }
   ADMIN_SERVER_BUILD = 28;
+  { The first build that takes what TAdminClient sends since delivery 65: a
+    signed call's address pinned, its secrets sealed. }
+  ADMIN_SEALED_BUILD = 65;
 
 type
   { A call that did not work: the server's own words, or what went wrong
@@ -95,8 +110,20 @@ type
     { One call as it is: signed when ASigned (the session kept), else
       with no proof and no token. ATimeout: how long the answer may take,
       ms (the server is reached within ADMIN_TIMEOUT whatever it is). As
-      Call. }
-    function Send(const AMethod, APath, ABody: string; ASigned: Boolean; ATimeout: Integer): TJSONObject;
+      Call. A signed call's address gets the value ASealName + 'Sealed' -
+      ASealValue sealed for this call - when ASealName is not '', then
+      body=<the body's SHA-256> when it has a body, then what pins it
+      (raw=); the sealed values of its answer are opened. }
+    function Send(const AMethod, APath, ABody, ASealName, ASealValue: string; ASigned: Boolean;
+      ATimeout: Integer): TJSONObject;
+    { Call and CallSealed: one call, proved again and made once more when
+      the session is gone. }
+    function Go(const AMethod, APath, ABody, ASealName, ASealValue: string; ATimeout: Integer): TJSONObject;
+    { The values of AAnswer (and of its "pairing") whose names end in
+      "Sealed" opened with the call's ANonce and put there under their plain
+      names (delivery 65). Raises EAdmin when one cannot be opened: it was
+      not sealed by the server of this pairing for this call. }
+    procedure Unwrap(AAnswer: TJSONObject; const ANonce: string);
     { Whether AInfo (/info's answer) is the server this program can talk
       to: headless, link 2, build ADMIN_SERVER_BUILD or later, the id
       ServerId. False: Why says why. }
@@ -119,6 +146,14 @@ type
       is named in the address sent (body=<SHA-256>, delivery 29).
       ATimeout: how long the answer may take, ms. }
     function Call(const AMethod, APath: string; const ABody: string = '';
+      ATimeout: Integer = ADMIN_TIMEOUT): TJSONObject;
+    { A call that carries a secret (delivery 65 - the link site's key, the
+      code a reader shows): AValue goes sealed with the pairing's token, as
+      the value AName + 'Sealed' of the address, and is read by the server
+      of this pairing only. Signed calls only: raises EAdmin (status 0,
+      nothing sent) when the server has not proved the pairing. Else as
+      Call. }
+    function CallSealed(const AMethod, APath, AName, AValue: string;
       ATimeout: Integer = ADMIN_TIMEOUT): TJSONObject;
     { GET /info, nothing asked of it. }
     function Info: TJSONObject;
@@ -290,17 +325,46 @@ begin
   FServerId := CleanId(AServerId);
 end;
 
-function TAdminClient.Send(const AMethod, APath, ABody: string; ASigned: Boolean; ATimeout: Integer): TJSONObject;
+{ ATarget with one more value: after a '?' when it has none yet, else
+  after an '&'. }
+function WithValue(const ATarget, AValue: string): string;
+begin
+  if Pos('?', ATarget) > 0 then
+    Result := ATarget + '&' + AValue
+  else
+    Result := ATarget + '?' + AValue;
+end;
+
+function TAdminClient.Send(const AMethod, APath, ABody, ASealName, ASealValue: string; ASigned: Boolean;
+  ATimeout: Integer): TJSONObject;
 var
   Http: TFPHTTPClient;
   Source: TStringStream;
   Answer: TCappedStream;
-  Text, Reason, Nonce: string;
+  Text, Reason, Nonce, Target: string;
   HttpStatus: Integer;
 begin
   Result := nil;
   HttpStatus := 0;
   Text := '';
+  Nonce := '';
+  // (a secret goes sealed or not at all)
+  if (ASealName <> '') and not ASigned then
+    raise EAdmin.Create(0, 'the server has not proved our pairing: nothing secret is sent to it');
+  Target := APath;
+  if ASigned then
+  begin
+    Nonce := NewToken;
+    // the secret sealed for this call (delivery 65), the body named in the
+    // address, which is what the proof signs (delivery 29) - and the
+    // address pinned to the bytes sent, last (delivery 65)
+    if ASealName <> '' then
+      Target := WithValue(Target, ASealName + 'Sealed=' + LinkSeal(FToken, FSession, Nonce, 'ask.' + ASealName,
+        ASealValue));
+    if ABody <> '' then
+      Target := WithValue(Target, 'body=' + LinkBodyDigest(ABody));
+    Target := LinkPinTarget(Target);
+  end;
   Http := TFPHTTPClient.Create(nil);
   Source := TStringStream.Create(ABody);
   // (never an answer without end: /info is asked of whatever is at the
@@ -315,11 +379,10 @@ begin
       // path and query it is given)
       if ASigned then
       begin
-        Nonce := NewToken;
         Http.AddHeader('X-Link-Id', FClientId);
         Http.AddHeader('X-Link-Session', FSession);
         Http.AddHeader('X-Link-Nonce', Nonce);
-        Http.AddHeader('X-Link-Proof', LinkCallProof(FToken, FSession, Nonce, UpperCase(AMethod), APath));
+        Http.AddHeader('X-Link-Proof', LinkCallProof(FToken, FSession, Nonce, UpperCase(AMethod), Target));
       end;
       if FClientName <> '' then
         Http.AddHeader('X-Link-Client', UrlEncode(FClientName));
@@ -329,7 +392,7 @@ begin
         Http.RequestBody := Source;
       end;
       // every status is an answer here: the server's reason is in its JSON
-      Http.HTTPMethod(AMethod, Format('http://%s:%d%s', [FHost, FPort, APath]), Answer, []);
+      Http.HTTPMethod(AMethod, Format('http://%s:%d%s', [FHost, FPort, Target]), Answer, []);
       HttpStatus := Http.ResponseStatusCode;
       Text := Answer.AsText;
     except
@@ -354,40 +417,84 @@ begin
     FreeAndNil(Result);
     raise EAdmin.Create(HttpStatus, Reason);
   end;
+  // what the server sealed for this call, under its plain names
+  if ASigned then
+    try
+      Unwrap(Result, Nonce);
+    except
+      FreeAndNil(Result);
+      raise;
+    end;
 end;
 
-function TAdminClient.Call(const AMethod, APath: string; const ABody: string; ATimeout: Integer): TJSONObject;
-var
-  Target: string;
-begin
-  // the body named in the address, which is what the proof signs (delivery
-  // 29): whoever sits between this program and the server cannot send
-  // other settings under our proof
-  Target := APath;
-  if ABody <> '' then
+procedure TAdminClient.Unwrap(AAnswer: TJSONObject; const ANonce: string);
+
+  { The sealed values of AObject, whose place in the answer is APlace ('',
+    or 'pairing.'). }
+  procedure Open(AObject: TJSONObject; const APlace: string);
+  var
+    I: Integer;
+    Name, Plain, Text: string;
   begin
-    if Pos('?', Target) > 0 then
-      Target := Target + '&body=' + LinkBodyDigest(ABody)
-    else
-      Target := Target + '?body=' + LinkBodyDigest(ABody);
+    for I := AObject.Count - 1 downto 0 do
+    begin
+      Name := AObject.Names[I];
+      if (Length(Name) <= 6) or (Copy(Name, Length(Name) - 5, 6) <> 'Sealed') or
+        (AObject.Items[I].JSONType <> jtString) then
+        Continue;
+      Plain := Copy(Name, 1, Length(Name) - 6);
+      if not LinkUnseal(FToken, FSession, ANonce, 'answer.' + APlace + Plain, AObject.Items[I].AsString, Text) then
+        raise EAdmin.Create(0, Format('%s:%d sent a sealed value that does not open - not the answer of our ' +
+          'server to this call; nothing of it was used', [FHost, FPort]));
+      AObject.Delete(I);
+      // (never beside a plain value of the same name: the sealed one is it)
+      if AObject.IndexOfName(Plain) >= 0 then
+        AObject.Delete(Plain);
+      AObject.Add(Plain, Text);
+    end;
   end;
+
+var
+  Pairing: TJSONData;
+begin
+  if AAnswer = nil then
+    Exit;
+  Open(AAnswer, '');
+  Pairing := AAnswer.Find('pairing', jtObject);
+  if Pairing <> nil then
+    Open(TJSONObject(Pairing), 'pairing.');
+end;
+
+function TAdminClient.Go(const AMethod, APath, ABody, ASealName, ASealValue: string; ATimeout: Integer): TJSONObject;
+begin
   try
-    Result := Send(AMethod, Target, ABody, (FSession <> '') and (FToken <> ''), ATimeout);
+    Result := Send(AMethod, APath, ABody, ASealName, ASealValue, (FSession <> '') and (FToken <> ''), ATimeout);
   except
     on E: EAdmin do
     begin
       // the session was forgotten (unused 10 minutes, the server started
-      // again): proved again, and the call made once more (12b)
+      // again): proved again, and the call made once more (12b) - sealed
+      // and pinned anew, for the new session
       if (E.Status = 401) and (E.Message = 'session gone') and (FToken <> '') then
       begin
         if Prove <> prProved then
           raise EAdmin.Create(401, FWhy);
-        Result := Send(AMethod, Target, ABody, True, ATimeout);
+        Result := Send(AMethod, APath, ABody, ASealName, ASealValue, True, ATimeout);
       end
       else
         raise;
     end;
   end;
+end;
+
+function TAdminClient.Call(const AMethod, APath: string; const ABody: string; ATimeout: Integer): TJSONObject;
+begin
+  Result := Go(AMethod, APath, ABody, '', '', ATimeout);
+end;
+
+function TAdminClient.CallSealed(const AMethod, APath, AName, AValue: string; ATimeout: Integer): TJSONObject;
+begin
+  Result := Go(AMethod, APath, '', AName, AValue, ATimeout);
 end;
 
 procedure TAdminClient.SetToken(const AValue: string);
@@ -398,7 +505,7 @@ end;
 
 function TAdminClient.Info: TJSONObject;
 begin
-  Result := Send('GET', '/info', '', False, ADMIN_TIMEOUT);
+  Result := Send('GET', '/info', '', '', '', False, ADMIN_TIMEOUT);
 end;
 
 function TAdminClient.Fits(AInfo: TJSONObject): Boolean;
@@ -423,11 +530,11 @@ begin
     Exit;
   end;
   Build := BuildOf(JStr(AInfo, 'version'));
-  if (JInt(AInfo, 'link', 1) < 2) or (Build < ADMIN_SERVER_BUILD) then
+  if (JInt(AInfo, 'link', 1) < 2) or (Build < ADMIN_SEALED_BUILD) then
   begin
-    FWhy := Format('%s is bookmanagerd %s: this program (%d or later on both ends) proves the server before ' +
-      'it sends anything, which that build cannot answer. Update the server - nothing was sent to it.',
-      [JStr(AInfo, 'name'), JStr(AInfo, 'version', '?'), ADMIN_SERVER_BUILD]);
+    FWhy := Format('%s is bookmanagerd %s: this program (%d or later on both ends) seals what is secret and ' +
+      'pins the address of its calls, which that build does not take. Update the server - nothing was sent ' +
+      'to it.', [JStr(AInfo, 'name'), JStr(AInfo, 'version', '?'), ADMIN_SEALED_BUILD]);
     Exit;
   end;
   if FServerId = '' then
@@ -461,7 +568,8 @@ begin
     Exit(prNotPaired);
   end;
   Nonce := NewToken;
-  Answer := Send('GET', '/info?client=' + UrlEncode(FClientId) + '&nonce=' + Nonce, '', False, ADMIN_TIMEOUT);
+  Answer := Send('GET', '/info?client=' + UrlEncode(FClientId) + '&nonce=' + Nonce, '', '', '', False,
+    ADMIN_TIMEOUT);
   try
     if not Fits(Answer) then
       Exit(prRefused);
@@ -502,7 +610,7 @@ begin
   // the ticket with a nonce (12c): what comes back is a proof, never a
   // token - whoever passed the ticket on learns nothing
   Answer := Send('POST', '/pair/ticket?client=' + UrlEncode(FClientId) + '&ticket=' + UrlEncode(ATicket) +
-    '&nonce=' + Nonce, '', False, ADMIN_TIMEOUT_SITE);
+    '&nonce=' + Nonce, '', '', '', False, ADMIN_TIMEOUT_SITE);
   try
     if JStr(Answer, 'token') <> '' then
       raise EAdmin.Create(0, 'the server answered a token in place of a proof - it needs updating');
@@ -526,7 +634,7 @@ begin
   Nonce := NewToken;
   Made := LinkAdminToken(AAdminToken, FServerId, FClientId);
   Answer := Send('POST', '/admin/adopt?client=' + UrlEncode(FClientId) + '&nonce=' + Nonce + '&proof=' +
-    LinkAdminProof(AAdminToken, FServerId, FClientId, Nonce), '', False, ADMIN_TIMEOUT);
+    LinkAdminProof(AAdminToken, FServerId, FClientId, Nonce), '', '', '', False, ADMIN_TIMEOUT);
   try
     if not SameSecret(LowerCase(JStr(Answer, 'proof')), LinkPairedProof(Made, Nonce)) then
       raise EAdmin.Create(0, 'the server did not prove the pairing - nothing was kept');
