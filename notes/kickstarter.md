@@ -1,0 +1,511 @@
+# A BookManager box for sale: Kickstarter
+
+A DISCUSSION (the owner, 2026-12-11): a plug-in box - a Raspberry Pi
+Zero 2 W, one of the two displays, a power supply and an SD card - for
+people who do not want to build the project themselves. Its software
+would be a ready-made Raspberry Pi OS Lite image with bookmanagerd and
+bookpanel. It would be paid for by a Kickstarter campaign, and built with
+a UK firm, SB Components (https://sb-components.co.uk/), who have run such
+campaigns before.
+
+Nothing here is decided and nothing is built. What exists today is said
+to exist; everything else is "would". Nothing in it is legal advice:
+the laws named in 8 need a proper reading before anything is sold.
+
+## 1. The box as the owner described it
+
+- In the box: a Pi Zero 2 W, a display (Pimoroni's Display HAT Mini with
+  four buttons, or the HyperPixel 4 with touch), a power supply and an SD
+  card.
+- The software: an image made from Raspberry Pi OS Lite, with the server
+  and the panel already in place and set up.
+- The first start ("factory settings"): the owner of the box picks a WiFi
+  network and types its password. Finding the networks by itself would
+  help.
+- After that, on every start: the server serves a Books folder made for
+  it, and the panel shows on the display.
+- It runs as an ordinary user, not as root.
+- Books are put into it by a program made for sending books to a server,
+  as the Delphi BookManager (epubunum) sends them to Creator today. Creator
+  itself would gain the same: sending the books it made to the box.
+
+## 2. What exists today
+
+- bookmanagerd serves the EPUBs of its folders to every reader of the
+  link (the Delphi readers, the Apple TV, the SHIELD, the Vega reader),
+  advertises itself by UDP and Bonjour (Avahi), and pairs readers by a
+  code or through the link site's account.
+- bookpanel (deliveries 53 and 54) finds the HyperPixel 4, then the
+  Display HAT Mini, then a desktop window, and exits 3 ("display not
+  found") when there is none. It shows the library, the readers and their
+  pairing, the 6-digit code of section 6a of the link, the log, and the
+  server's state. It is a systemd service already (panel/install.sh).
+- The admin program (Lazarus) manages the server from another computer.
+- NOT THERE: any way to put a book into the server over the network.
+  `/upload` and `/upload/check` answer 507 ("this bookmanagerd takes no
+  files"), `/taken` says nothing was offered, and `/space` gives the
+  first folder's free bytes with a reserve of 0 (notes/Admin-protocol.md;
+  README's "Not built yet").
+- NOT THERE: anything about WiFi, first starts, images or updates.
+- NOT SEEN: the panel on the real HAT, the real HyperPixel, or a real
+  desktop (delivery 54's notes).
+
+## 3. Running with nobody logged in
+
+Auto-login is not needed and would only be a weakness. The server and the
+panel are both systemd services: they start at boot under the user named
+in their unit, with nobody logged in, and the panel draws on the display
+itself (SPI or DRM), not through a desktop.
+
+- One user, say `bookbox`, with no password, no sudo and no SSH key; in
+  the groups the panel needs (spi, gpio, video, render, input) and
+  nothing else.
+- Two units: bookmanagerd, then bookpanel (After= and Wants= the server).
+  The panel's own exits 3 and 4 already stop its restarts
+  (RestartPreventExitStatus).
+- The one thing `bookbox` must also be allowed to do is change the WiFi:
+  a NetworkManager polkit rule for that user, or a small root helper
+  that takes a network name and a password and nothing else.
+- SSH off in the shipped image. A support mode that turns it on (from the
+  panel, with a password made for that box) is a choice to make, not a
+  default.
+
+## 4. The first start: WiFi
+
+Choosing a network from a list works on both displays. Typing a password
+does not: four buttons make it miserable. Three ways, which can be
+combined:
+
+1. THE PHONE (the usual answer, best for the HAT): with no WiFi known, the
+   box makes its own hotspot; the phone joins it and a captive portal
+   lists the networks the box can see and takes the password. Ready-made:
+   balena's WiFi Connect (on NetworkManager; used by Anthias on Pi OS
+   Lite), Comitup, sdm's captive portal; or `nmcli dev wifi hotspot` with
+   a small page of our own. The panel would show the hotspot's name and
+   password, and a QR code that joins it in one scan - the "auto-discovery"
+   the owner asked for. The hotspot's password must be made for each box
+   (8), not one for all.
+2. THE HYPERPIXEL: an on-screen keyboard in the panel, over a list from
+   `nmcli dev wifi list`. Needs a keyboard screen and the root helper of 3.
+3. BEFORE THE FIRST START (for the technical buyer): Raspberry Pi OS has
+   cloud-init (and Netplan): WiFi written into the boot partition before
+   the card goes in.
+
+Pitfalls:
+
+- THE ZERO 2 W HAS 2.4 GHZ ONLY. A network that is 5 GHz only, or a mesh
+  that steers devices to 5 GHz, will not be seen. This will be the first
+  support question; say it on the box and in the campaign.
+- WPA3-only networks, hidden networks, captive portals of hotels, and
+  enterprise (802.1X) networks: either supported, or said not to be.
+- The WiFi country must be set before the radio may send. From the
+  buyer's choice, or from the country the box is sold to.
+- A WAY BACK: a router changed or a box given away. "Forget WiFi" in the
+  panel, and a reset that needs no network - two buttons held at power-on
+  (the HAT), or a corner held (the HyperPixel) - back to the first start.
+  Whether a reset also forgets pairings and books is a choice (likely:
+  WiFi only; a second, longer hold for everything).
+- No clock: the Zero has no real-time clock. The time comes from the
+  network, and the link site's TLS needs it.
+
+## 5. Putting books into the box
+
+The owner's answer: a program "like the Delphi BookManager", made for
+sending books to a server - and the same feature in Creator.
+
+### 5.1 What already exists (epubunum)
+
+- The Delphi BookManager's Creator tab sends books, audio and pictures to
+  EpubBuilder (Creator): drop them on the window, and each goes to the
+  Books, Audio or Covers folder. One file at a time, books first. Each is
+  `POST /upload/check`, then `POST /upload` with the file as the body and
+  the headers `X-Link-Upload`, `X-Link-Kind` (book), `X-Link-Name`,
+  `X-Link-Dir`, `X-Link-Size` and `X-Link-Batch`. The receiver writes a
+  `.part`, names it when whole, never writes past `X-Link-Size`, keeps a
+  reserve free and answers 507 with why when it will not take a file. A
+  file it has already (same name and size) is not sent again.
+- BookManager sends books to Android readers the same way (epubunum's
+  notes/Link-protocol.md, section 8).
+- Link 2's rule for an upload: the body goes to the `.part` before the
+  call is whole, so the session is looked at first and the proof is
+  checked when the call has come; a refused upload is not kept.
+- So the sending side exists. What is missing is a RECEIVER in
+  bookmanagerd.
+
+### 5.2 What bookmanagerd would need
+
+- `/upload/check` and `/upload`, as the protocol has them, into the first
+  Books folder (or one named for uploads), sub folders kept from
+  `X-Link-Dir`, the `.part` deleted when a call does not end whole.
+- WHO MAY SEND: today a reader's pairing may read only (`/books`,
+  `/book`, `/slice`, `/space`, `/taken`, `/bye`). Uploads need a pairing
+  that may write: the admin role, or a new role between the two ("library":
+  may add books, may not manage the server). Which one is the owner's
+  choice; a new role is a change to the link, so epubunum's
+  notes/Link-protocol.md first (CLAUDE.md's rule).
+- `/space` with a real reserve, so a full SD card does not stop the
+  system (the logs, the settings).
+- Removing and renaming books from the sending program - not in the
+  protocol today.
+- The panel showing it: "Receiving 2 of 5", and the library count
+  changing when it ends.
+- Audio: the Delphi BookManager sends audio and pictures too. bookmanagerd
+  serves EPUBs only (an audiobook is in the EPUB, as Creator makes it).
+  Either the box takes books only (507 for the rest, as an Apple TV does),
+  or it gets Audio and Covers folders - a later choice.
+
+### 5.3 The sending program
+
+- The Delphi BookManager already has the transfer, the queue, the drag
+  and drop, the space check and the pairing by code; for this it would
+  need to find BookManager servers (it finds EpubBuilders today; the box
+  advertises as a BookManager), pair with one, and send to it. A tab of
+  its own ("To library") or a small program of its own made from the same
+  units - the owner's call. It lives in epubunum, built by Delphi; nothing
+  of it comes into this repository.
+- Windows and macOS both matter for buyers. The Delphi BookManager is
+  Windows today (Bonjour through Windows' own DNS-SD).
+- Pairing it: the box shows a 6-digit code on its panel, typed in the
+  program - the panel already shows section 6a's code. Or through the
+  link site's account, as the admin program pairs.
+
+### 5.4 Creator
+
+- Creator makes read-along books; today the Delphi BookManager fetches
+  them ("Books Made") into a folder on its own computer.
+- The new feature: Creator sends a finished book to a BookManager server
+  it is paired with - one by one when made, or a list ticked. The same
+  calls as 5.1, with Creator as the sender. Creator is epubunum's (paid DLC
+  on Steam, planned), so this is epubunum's work.
+- Size: a read-along book carries its audio; hundreds of MB to over a GB
+  each. 2.4 GHz WiFi on a Zero moves a few MB/s at best, so a book can
+  take minutes. Resuming a broken upload is not in the protocol today.
+
+## 6. Storage and power
+
+What kills consumer Pi boxes most: SD cards corrupted by the power being
+pulled, and worn out by writing.
+
+- The system read-only (Raspberry Pi OS's overlay file system), logs in
+  memory. bookmanagerd's and the panel's settings already go to a new
+  file and are renamed (a pull at the wrong moment keeps the old file).
+- Books and settings on a partition of their own, made to fill the card
+  at the first start - or on a USB drive (the Zero has one USB port, OTG
+  through an adapter).
+- Cards made for endurance, and a size that holds a real library:
+  read-along books are large (5.4).
+- A power supply that is good and certified (micro USB on the Zero 2 W).
+  Low voltage also corrupts cards.
+
+## 7. The image
+
+- rpi-image-gen (Raspberry Pi's, BSD-3) builds images for products from
+  Pi OS / Debian packages, and writes a software bill of materials with
+  each image - which 8 needs. pi-gen (stage 2 is Lite) is the older way.
+- In it: bookmanagerd and bookpanel built for aarch64 (the Pi 5 built
+  both, delivery 53), the units of 3, the WiFi setup of 4, the overlay of
+  6, a Books folder, fonts-dejavu-core and libfreetype (the panel's two
+  needs).
+- MADE FOR EACH BOX at the first start, never in the image: bookmanagerd's
+  install id and keys, the hotspot's password, any support password.
+  Twenty thousand boxes from one image must not share a secret.
+- GPL: Linux and much of Pi OS are GPL; selling them needs the source
+  offered (a written offer, or the sources published with each image).
+- The names: "Raspberry Pi" on the box or in the campaign only as
+  Raspberry Pi allows - ask them.
+
+## 8. Security, updates and the law
+
+Two laws reach a box sold in the UK and the EU. In outline:
+
+- UK - the PSTI Act and its 2023 Regulations, in force since 29 April
+  2024: no universal default passwords (unique to each product, or set by
+  its user); a published way to report security issues; a published
+  minimum period of security updates, shown before the buyer pays. A
+  statement of compliance goes with the product. The campaign page would
+  need the support period too.
+- EU - the Cyber Resilience Act: reporting of actively exploited
+  vulnerabilities and severe incidents from 11 September 2026 (an early
+  warning within 24 hours of knowing), the whole Act from 11 December
+  2027 for products placed on the market from then: security by design,
+  vulnerability handling for the support period, technical documentation
+  kept for at least ten years, CE marking.
+- Who is "the manufacturer" is the first question for SB Components (9):
+  the one that markets the product under its name carries these duties.
+
+What the box itself needs for them:
+
+- No password the same on every box (7). The admin token is made by the
+  box and shown once (`--admin-token`); a box has no command line for the
+  buyer, so the panel would need "let the admin program take charge" -
+  showing a code, as for readers - or the account route only.
+- UPDATES THAT CANNOT BRICK A BOX: a read-only system does not take
+  `apt upgrade`. Image updates with two system partitions (A/B), switched
+  only when the new one has started and the panel has drawn, back to the
+  old one otherwise. Debian's security updates come through it, as do
+  bookmanagerd's and the panel's.
+- A support period that can be kept: Raspberry Pi OS's own releases, the
+  Zero 2 W's life (9), and the time to make and test each image.
+- An address for reporting security issues, and a process behind it.
+- Nothing encrypted on the network today (link 2 proves and signs, but
+  does not encrypt: Link-protocol.md says so). Fine for books at home; to
+  be said plainly, not discovered.
+
+## 9. The hardware
+
+- THE ZERO 2 W: in production until at least January 2030 (Raspberry Pi's
+  product page; an older listing said January 2028). Its radio has modular
+  certification, which saves most of a product's radio testing. Raspberry
+  Pi runs an integrator programme (Global Market Access) for testing,
+  certification and labelling.
+- THE BOX STILL NEEDS ITS OWN WORK: EMC and safety tests, UKCA and CE
+  marks, the power supply's own certificates, the box's labels.
+- THE DISPLAYS are Pimoroni's, with no published production promise. For
+  hundreds of boxes, ask Pimoroni about volume and lifetime - or let SB
+  Components make a display board of their own (they make LCD HATs).
+  bookpanel finds its display by what it sees (the HyperPixel's device
+  tree and touch; the HAT's SPI and its tearing signal): a different
+  display means a third driver in uPanelHw, and its own way to be found.
+- ONE MODEL OR TWO: the HAT (cheap, small, four buttons) and the
+  HyperPixel (touch, 800 x 480, room for a keyboard). Two models double
+  the testing and the stock. The campaign could offer both as tiers, or
+  choose one.
+- A case that leaves room for the display's ribbon or header, the buttons,
+  the power socket, and air for the Zero.
+
+## 10. Kickstarter
+
+- RULES: Kickstarter requires hardware and product design projects to
+  show a working prototype, and does not allow photorealistic renderings.
+  So: the box working, filmed - first start, WiFi chosen, a book sent from
+  the Delphi BookManager, read on a phone and on the Apple TV. The panel
+  must be seen working on real hardware first (2).
+- A CAMPAIGN NEEDS: a goal that pays for the first run (parts, cases,
+  tests and certificates of 9, packing, postage), the platform's and
+  payment fees, VAT, and a margin for what goes wrong; tiers (the box with
+  the HAT, with the HyperPixel; the image alone for builders, free or
+  cheap); a delivery date with room in it; updates to backers; and the
+  support afterwards.
+- THE SOFTWARE STAYS USEFUL WITHOUT THE BOX: the image for people who
+  build their own is the project's existing audience, and a reason to back
+  it.
+- WHAT THE BACKER GETS WITHOUT ANYTHING ELSE: a box with books needs
+  books, and readers. The campaign must say which readers exist and on
+  which devices (the Delphi readers, the Apple TV, Android TV, Vega), and
+  that the sending program is Windows today.
+
+## 11. SB Components
+
+A UK company, founded in 2012, that began with cases for single board
+computers and now offers hardware and PCB design, mould design, and
+product development from the start. Raspberry Pi have named them an
+approved design partner (Tom's Hardware, on the Pico 2G board).
+
+Their Kickstarter record, as reported:
+
+- LapPi (2018), a Raspberry Pi laptop kit, funded; LapPi 2.0 (December
+  2022), funded.
+- PiArm (2019), a six-axis robot arm, funded; PiMecha, a humanoid robot
+  (goal 25,000 GBP).
+- StackyPi (2022), an RP2040 board in the Zero's shape; the Pico 2G
+  expansion, funded within 30 minutes; a UPS HAT; LoRa boards; a 1.28-inch
+  touch LCD HAT (goal 3,000 GBP); PiPocket (a Compute Module 4 behind a
+  screen).
+
+Their campaigns are mostly their OWN products for makers. A box of ours,
+for people who are not makers, is a different arrangement. To settle with
+them:
+
+1. Whose campaign: theirs (their account, their backers, their name), or
+   ours with them as the maker. Which decides who is the manufacturer
+   under 8 - and who answers the backers.
+2. What they make: the case, the assembly, a display board of their own
+   (9), the power supply, the SD cards written and tested.
+3. Testing each box in the factory: a factory mode of bookpanel (the
+   display found, every button or the touch, the WiFi seen, the server
+   answering - `--check` is half of it), then back to factory settings.
+4. The software: who owns and maintains the image and its updates, for the
+   support period of 8. The repository has no licence file today - which
+   licence the server and the panel are under needs deciding before a
+   company builds on them.
+5. Money: the price of each unit, the smallest run, lead times, a share of
+   the campaign or a price per box, warranty and returns.
+6. Support: who answers "it does not see my WiFi" (4).
+
+## 12. Questions for the owner
+
+1. One model or two (the HAT, the HyperPixel)?
+2. WiFi at the first start: the phone's captive portal, the panel's own
+   keyboard (HyperPixel), or both?
+3. Who may upload: the admin role, or a new "library" role (a link change
+   - epubunum first)?
+4. Books only, or audio and covers too (5.2)?
+5. The sending program: a tab of the Delphi BookManager, or a program of
+   its own? macOS too?
+6. Storage: the SD card only, or a USB drive?
+7. The licence of this repository's software.
+8. Whose campaign: SB Components' or ours?
+9. A Pico model (14): later or never; and if later, which display - the
+   Display Pack 2.0 (the HAT's twin), a ResTouch board, or Presto?
+
+## 13. An order of work, if it goes ahead
+
+1. The panel seen on the real HAT and HyperPixel (the open item of 53/54).
+2. `/upload` in bookmanagerd, and the Delphi BookManager sending to it -
+   the box is useless without books. epubunum's protocol note first.
+3. The first start: the hotspot, the portal, the panel's QR code, the
+   reset.
+4. The image: rpi-image-gen, the overlay, the units, secrets made at the
+   first start.
+5. Updates (A/B), and the published support period and reporting address.
+6. A prototype in a case, filmed - then SB Components, then the campaign.
+
+## 14. A Pico 2 W box (a later, cheaper model)
+
+The owner's question (12:29): a Pico 2 W with an SD card and a display,
+one core drawing and the other serving. Then (12:40): there are other
+small displays for it.
+
+### 14.1 The verdict
+
+Possible for a box of the HAT's kind (a small screen and buttons, or a
+small touch screen). Not for the HyperPixel. And it is a NEW PROGRAM, not
+a port: there is no Linux, so nothing of bookmanagerd or bookpanel runs
+on it. Best as a second, cheaper model after the Zero box (13).
+
+### 14.2 The board
+
+- Raspberry Pi Pico 2 W: RP2350, two Cortex-M33 (or Hazard3 RISC-V) cores
+  at 150 MHz, 520 KB of SRAM, 4 MB of flash, 2.4 GHz WiFi 4 and Bluetooth
+  5.2 (CYW43439). About $7. Its radio has modular certification in the
+  US. The chip has a SHA-256 accelerator (link 2's proofs), secure boot,
+  and flash partitions in its boot ROM (updates that fall back, as 8
+  wants).
+- Pimoroni Pico Plus 2 W: the same in the Pico's shape, but the RP2350B
+  with 8 MB of PSRAM and 16 MB of flash (RM2 radio, USB-C). About GBP 17.
+  The PSRAM removes most of 14.4's limits - the better board for this.
+- Two cores: core 1 the display, the buttons or touch; core 0 the WiFi
+  (cyw43 + lwIP), HTTP, the SD card. The RP2350 has two SPI buses, so the
+  display and the SD card need not share one.
+
+### 14.3 The displays
+
+All plug onto the Pico's headers (or are the whole device). Sizes as the
+makers give them.
+
+| Display | Screen | Input | SD slot | Notes |
+|---|---|---|---|---|
+| Pimoroni Pico Display Pack 2.0 | 2.0", 320 x 240 IPS (ST7789) | 4 buttons, RGB LED | no | The Display HAT Mini's twin: the panel's HAT screens carry over as designs. A 2.8" pack exists too. |
+| Waveshare Pico-LCD-2 | 2.0", 320 x 240 IPS (ST7789VW) | - | no | The same size of screen. |
+| Waveshare Pico-LCD-1.3 | 1.3", 240 x 240 IPS (ST7789) | joystick + 4 buttons | no | Small; a joystick is easier than four buttons for lists. |
+| Waveshare Pico-LCD-1.14 | 1.14", 240 x 135 IPS | - | no | Too small for a library list. |
+| Waveshare Pico-ResTouch-LCD-2.8 | 2.8", 320 x 240 IPS | resistive touch (XPT2046) | yes | Display, touch and SD in one board. |
+| Waveshare Pico-ResTouch-LCD-3.5 | 3.5", 480 x 320 IPS (ILI9488) | resistive touch (XPT2046) | yes (SDIO pins) | The biggest that plugs onto a Pico; about GBP 20. |
+| Pimoroni Presto (whole device) | 4", 480 x 480 IPS | capacitive touch | yes | RP2350B, 8 MB PSRAM, 16 MB flash, RM2 WiFi, in an aluminium stand, USB-C. A finished box already. |
+| Waveshare RP2350-Touch-LCD-3.5 (whole device) | 3.5" IPS | capacitive touch (FT6336) | yes (TF) | Has an RTC chip. WiFi NOT seen in its listing - to check. |
+
+What follows from them:
+
+- A board WITH an SD slot (the ResTouch boards, Presto) means no SD
+  breakout and no extra wiring: display + Pico + card is the whole box.
+- 320 x 240 boards reuse the HAT's layout (as designs - the code is new).
+  480 x 320 and 480 x 480 need a layout of their own: the HyperPixel's
+  800 x 480 does not shrink to them well.
+- Touch means WiFi set-up (4) could have an on-screen keyboard, as the
+  HyperPixel could. Resistive touch (the ResTouch boards) needs a press,
+  and calibrating; capacitive (Presto) is what buyers expect.
+- PRESTO IS THE INTERESTING ONE: a finished, cased product with touch,
+  SD, WiFi and PSRAM. For a prototype, and maybe for a first run, it
+  needs no hardware made at all - only firmware. Selling it re-flashed
+  under our name raises 8's and 9's questions (who is the manufacturer;
+  Pimoroni's agreement; their certificates), so ask Pimoroni.
+
+### 14.4 Where it gets tight
+
+- RAM: 520 KB in all on the Pico 2 W. One 320 x 240 frame (RGB565) is
+  150 KB; 480 x 320 is 300 KB; 480 x 480 is 450 KB. Without PSRAM, draw
+  in strips. Add lwIP's buffers, TLS to the link site (tens of KB), and
+  several readers at once. The library list kept on the card, not in RAM.
+  With PSRAM (Pico Plus 2 W, Presto) most of this goes away.
+- Speed: a Pico W's WiFi has been measured at about 10 Mbps (an Arduino
+  test) - about 1 MB/s; SD by SPI is of the same order (SDIO, as the
+  ResTouch 3.5 wires it, faster). Streaming a book's audio (/slice) is
+  fine; copying a read-along book of several hundred MB takes minutes, and
+  an upload from Creator (5.4) as long.
+- No HyperPixel: an 800 x 480 frame is about 750 KB, and the HyperPixel
+  is a DPI display for a Pi's header, not a Pico's.
+- FAT on the card: an upload written when the power is pulled can damage
+  the file system (FatFs keeps no journal). Write to a .part, rename, and
+  check the card at start.
+- Same WiFi limits as the Zero: 2.4 GHz only (4). The first start would
+  be the phone's captive portal: the Pico SDK can be a hotspot with a
+  DHCP server.
+
+### 14.5 The software
+
+- Free Pascal: its support for the Pico chips is experimental, and
+  nothing solid was found for the RP2350. Realistically: C on Raspberry
+  Pi's Pico SDK - cyw43 + lwIP (with its mDNS responder) + mbedTLS +
+  FatFs. A second code base, in another language, to keep in step with
+  the link. This repository's rule ("nothing beyond what comes with FPC";
+  no C++ for the panel) is for this repository; a Pico firmware would be
+  a repository of its own.
+- To write anew: the HTTP server (/info, /books, /book, /slice, /space,
+  /pair, /pair/confirm, /pair/ticket, /upload, the /admin/ calls), link 2
+  (proofs, signed calls, sessions), the pairing store in flash, the UDP
+  announcements and mDNS, the link site's calls over TLS, the book list
+  (EPUBs on the card), the screens, WiFi set-up, updates.
+- What it gains as a product: firmware in flash and only books on the
+  card - nothing to corrupt but the books, a start in about a second, low
+  power, a tiny attack surface, and one image to update and keep patched.
+  8's duties are much lighter than with a whole Raspberry Pi OS.
+
+### 14.6 A spike before deciding
+
+A day or two, on a Pico Plus 2 W (or Presto) with a card: serve `/info`,
+`/books` and `/book` (link 1 is enough to measure), announce by UDP, and
+time a large book to a real reader. That answers the two real questions -
+speed, and memory with several readers - before anything else.
+
+## Sources
+
+- Raspberry Pi Zero 2 W (production until at least January 2030):
+  https://www.raspberrypi.com/products/raspberry-pi-zero-2-w/
+- rpi-image-gen: https://github.com/raspberrypi/rpi-image-gen
+- balena WiFi Connect: https://github.com/balena-os/wifi-connect
+- Comitup: https://github.com/davesteele/comitup
+- UK PSTI regime: https://www.gov.uk/guidance/regulations-consumer-connectable-product-security
+  and https://www.gov.uk/government/publications/the-uk-product-security-and-telecommunications-infrastructure-product-security-regime
+- The 2023 Regulations, Schedule 1:
+  https://www.legislation.gov.uk/uksi/2023/1007/schedule/1/made
+- EU Cyber Resilience Act: https://digital-strategy.ec.europa.eu/en/policies/cyber-resilience-act
+  and the Commission's news of 11 September 2026:
+  https://commission.europa.eu/news-and-media/news/safer-and-more-secure-digital-products-2026-09-11_en
+- CRA reporting (24 hours):
+  https://www.steptoe.com/en/news-publications/international-compliance-blog/eu-cyber-resilience-acts-new-vulnerability-and-incident-reporting-requirements-for-products-with-digital-elements-entered-into-force.html
+- Kickstarter's hardware rules:
+  https://help.kickstarter.com/en-us/articles/16236428-what-are-the-rules-for-hardware-and-product-design-projects
+- SB Components: https://sb-components.co.uk/
+- Their campaigns: https://www.engineering.com/?p=25870 (LapPi),
+  https://www.engineering.com/piarm-gives-six-axis-functionality-to-diy-robotic-arm/,
+  https://www.recantha.co.uk/blog/?p=18795 (PiMecha),
+  https://www.cnx-software.com/2022/01/25/raspberry-pi-rp2040-board-with-raspberry-pi-zero-form-factor/ (StackyPi),
+  https://www.tomshardware.com/news/raspberry-pi-pico-2g-expansion,
+  https://liliputing.com/lappi-2-0-raspberry-pi-based-laptop-hits-kickstarter-crowdfunding/,
+  https://www.electronics-lab.com/news/sb-components-launches-a-1-28-inch-touch-lcd-hat-for-your-raspberry-pi/,
+  https://www.tomshardware.com/news/pipocket-crowdfunder-hides-raspberry-pi-behind-your-screen
+- Raspberry Pi Pico 2 W: https://www.raspberrypi.com/products/raspberry-pi-pico-2/?variant=pico-2-w
+  and https://www.tomshardware.com/raspberry-pi/raspberry-pi-pico-2-w-review
+- Pimoroni Pico Plus 2 W: https://shop.pimoroni.com/products/pimoroni-pico-plus-2-w
+- Pimoroni Pico Display Pack 2.0: https://shop.pimoroni.com/products/pico-display-pack-2-0
+- Waveshare's Pico displays (the selection table on each page):
+  https://www.waveshare.com/pico-lcd-1.3.htm,
+  https://www.waveshare.com/wiki/Pico-ResTouch-LCD-2.8,
+  https://www.waveshare.com/wiki/Pico-ResTouch-LCD-3.5
+- Waveshare RP2350-Touch-LCD-3.5: https://www.waveshare.com/product/rp2350-touch-lcd-3.5.htm
+- Pimoroni Presto: https://shop.pimoroni.com/products/presto and
+  https://www.cnx-software.com/2025/04/14/pimoroni-presto-raspberry-pi-rp2350-4-inch-wireless-desktop-touch-display/
+- Pico W throughput (about 10 Mbps, Arduino): https://nexp.tistory.com/3901
+- epubunum (the Delphi BookManager, Creator, the link):
+  https://github.com/WhisperBooks/Epubunum - demos/BookManager/README.md,
+  notes/Link-protocol.md sections 5, 8 and 12.

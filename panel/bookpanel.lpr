@@ -5,8 +5,9 @@
   library, pairing by the code on or off, the server's log.
 
   THE DISPLAY is looked for at every start (uPanelHw), and the program ends
-  with "display not found" (exit 3) when there is neither a HyperPixel 4
-  (touch) nor a Display HAT Mini; exit 4 when another program has it.
+  with "display not found" (exit 3) when there is no HyperPixel 4 (touch),
+  no Display HAT Mini and no desktop to open a window on; exit 4 when
+  another program has the HyperPixel and there is no desktop.
 
   Free Pascal, and nothing beyond what comes with it: the link is
   common/uLinkCommon.pas and admin/uAdminClient.pas (the admin program's
@@ -41,6 +42,7 @@ const
     '  --server local|auto|ADDRESS        where the server is' + LineEnding +
     '  --settings FILE                    the server''s settings (local)' + LineEnding +
     '  --display auto|hat|hyperpixel      looked for (auto), or taken as named' + LineEnding +
+    '  --display desktop                  a desktop window, this time (not kept)' + LineEnding +
     '  --flip on|off                      the HAT turned the other way round' + LineEnding +
     '  --rotate 90|270                    the HyperPixel''s picture turned' + LineEnding +
     '  --touchrotate same|0|90|180|270    its touches' + LineEnding +
@@ -205,7 +207,7 @@ begin
     end;
     Inc(I);
   end;
-  if (Has('--display') and not OneOf('--display', Opt.Values['--display'], ['auto', 'hat', 'hyperpixel'])) or
+  if (Has('--display') and not OneOf('--display', Opt.Values['--display'], ['auto', 'hat', 'hyperpixel', 'desktop'])) or
     (Has('--flip') and not OneOf('--flip', Opt.Values['--flip'], ['on', 'off'])) or
     (Has('--led') and not OneOf('--led', Opt.Values['--led'], ['on', 'off'])) or
     (Has('--rotate') and not OneOf('--rotate', Opt.Values['--rotate'], ['90', '270'])) or
@@ -229,7 +231,10 @@ begin
   Changed := False;
   Keep('--server', 'server', 's');
   Keep('--settings', 'settings', 's');
-  Keep('--display', 'display', 's');
+  // (a desktop window is for that run only: kept, the service - which has
+  // no desktop - would look for one at its next start)
+  if Opt.Values['--display'] <> 'desktop' then
+    Keep('--display', 'display', 's');
   Keep('--flip', 'flip', 'b');
   Keep('--rotate', 'rotate', 'i');
   Keep('--touchrotate', 'touchrotate', 's');
@@ -254,6 +259,8 @@ begin
     end;
 
   Options.Display := State.Text('display');
+  if Opt.Values['--display'] = 'desktop' then
+    Options.Display := 'desktop';
   if Options.Display = '' then
     Options.Display := 'auto';
   Options.Flip := State.Bool('flip', False);
@@ -349,7 +356,7 @@ begin
   except
     on E: ENoDisplay do
     begin
-      WriteLn(StdErr, 'bookpanel: display not found - neither a Display HAT Mini nor a HyperPixel 4 can be used ' +
+      WriteLn(StdErr, 'bookpanel: display not found - no Display HAT Mini, HyperPixel 4 or desktop can be used ' +
         'here:' + LineEnding + '  ' + StringReplace(E.Message, LineEnding, LineEnding + '  ', [rfReplaceAll]));
       Halt(EXIT_NO_DISPLAY);
     end;

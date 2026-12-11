@@ -9,7 +9,7 @@ manage it from another computer.
 | `server/` | `bookmanagerd` - the server. A console program, Free Pascal only. |
 | `admin/` | `BookManagerAdmin` - its window, on another computer. Lazarus (LCL). |
 | `common/` | what both use: the link's constants, the link site, sockets. |
-| `panel/` | `bookpanel` - the server's own screen and four buttons: a Raspberry Pi (Zero 2 W) with Pimoroni's Display HAT Mini or HyperPixel 4 (touch). Free Pascal. |
+| `panel/` | `bookpanel` - the server's own screen and four buttons: a Raspberry Pi (Zero 2 W) with Pimoroni's Display HAT Mini or HyperPixel 4 (touch) - or a window on a desktop. Free Pascal. |
 | `notes/` | `Admin-protocol.md` - the calls the admin program makes. |
 
 The server speaks **the link** of [epubunum](https://github.com/WhisperBooks/Epubunum)
@@ -349,7 +349,9 @@ server's own Pi it needs nothing (the command line's token, proved as
 the command line does); on another computer it is paired once by the
 admin token (`bookpanel --adopt`) and speaks link 2 with the admin
 program's own client. Which display it has is looked for at every start;
-with neither it ends with "display not found". Built like the server:
+with neither, on a desktop (a monitor's, VNC's) it opens as a window -
+the HyperPixel's layout, clicked or worked by the keys - and with none of
+these it ends with "display not found". Built like the server:
 
     fpc -O2 -Fu../common -Fu../admin -FUlib bookpanel.lpr     (in panel/; mkdir lib first)
 

@@ -10,7 +10,10 @@
   - Display HAT Mini: SPI on, and the ST7789's tearing signal (GPIO 25)
     pulsing once turned on - the HAT has no ID chip and its display
     cannot be read back. Never looked for while the HyperPixel's overlay
-    has its pins. }
+    has its pins.
+  - Else a desktop window, when there is a desktop (DISPLAY: a monitor's,
+    VNC's, ssh -X's) - the HyperPixel's layout, clicked; also when the
+    desktop itself runs on the HyperPixel (and so has it). }
 unit uPanelHw;
 
 {$mode objfpc}{$H+}
@@ -78,7 +81,8 @@ type
 
   { How the display is looked for and set. }
   TDisplayOptions = record
-    { 'auto' (looked for), 'hat' or 'hyperpixel' (taken without the look). }
+    { 'auto' (looked for), 'hat', 'hyperpixel' or 'desktop' (taken without
+      the look). }
     Display: string;
     { The HAT turned round. }
     Flip: Boolean;
@@ -103,7 +107,7 @@ function Monotonic: Double;
 implementation
 
 uses
-  BaseUnix, Math, termio, uPanelKernel;
+  BaseUnix, Math, ctypes, termio, uPanelKernel, uPanelX11;
 
 function Monotonic: Double;
 begin
@@ -716,6 +720,9 @@ type
   private
     FFingers: array of TFinger;
     FTaps: TTaps;
+    { Buttons pressed and let go again before Held was asked: held for
+      that one look (else a quick tap between two looks is lost). }
+    FPulse: TLetters;
     { The index of AKey (-1 = none). }
     function Find(AKey: Integer): Integer;
   public
@@ -782,7 +789,9 @@ begin
     Exit;
   F := FFingers[I];
   Delete(FFingers, I, 1);
-  if not HpHit(F.X0, F.Y0, Role, Tap) and (Abs(X - F.X0) < 24) and (Abs(Y - F.Y0) < 24) then
+  if HpHit(F.X0, F.Y0, Role, Tap) then
+    Include(FPulse, ScreenLetter(Role))
+  else if (Abs(X - F.X0) < 24) and (Abs(Y - F.Y0) < 24) then
   begin
     SetLength(FTaps, Length(FTaps) + 1);
     FTaps[High(FTaps)] := Tap;
@@ -795,7 +804,8 @@ var
   Now_, Down_: TRole;
   Tap: TTap;
 begin
-  Result := [];
+  Result := FPulse;
+  FPulse := [];
   for I := 0 to High(FFingers) do
     if HpHit(FFingers[I].X, FFingers[I].Y, Now_, Tap) and HpHit(FFingers[I].X0, FFingers[I].Y0, Down_, Tap) then
       Include(Result, ScreenLetter(Now_));
@@ -1387,6 +1397,259 @@ begin
     FillChar(FMap^, FSize, 0);
 end;
 
+{ ----------------------------------------------------------- the desktop }
+
+type
+  { A window on the desktop (a monitor's, VNC's, ssh -X's): the
+    HyperPixel's wide screen, its buttons clicked, a row or a digit
+    clicked; the keys too - Up/a, Down/b, Enter/Right/space/x (OK),
+    Esc/Backspace/Left/y (Back). Xlib loaded when it is used (uPanelX11). }
+  TDesktop = class(TPanelDisplay)
+  private
+    { The display, the window, its GC, the image over FBuf, the atom of
+      "close the window". }
+    FDpy: Pointer;
+    FWin: TXWindow;
+    FGc: Pointer;
+    FImage: PXImage;
+    FBuf: array of LongWord;
+    FWmDelete: culong;
+    { Where each colour goes in a pixel. }
+    FRShift, FGShift, FBShift: Integer;
+    { The keys held, and those pressed since the last look (held for it,
+      even when let go again); the mouse as a finger; the buttons' fonts. }
+    FKeys, FPulse: TLetters;
+    FFingers: TFingers;
+    FFonts: THpFonts;
+    { The screen black (asleep); the window closed. }
+    FDark, FClosed: Boolean;
+    { FBuf to the window. }
+    procedure Put;
+  public
+    { The window opened on $DISPLAY. ENoDisplay when it cannot be. }
+    constructor Create;
+    { Closes it. }
+    destructor Destroy; override;
+    function Name: string; override;
+    function Scale: Integer; override;
+    function HintsInFrame: Boolean; override;
+    function FixedButtons: Boolean; override;
+    function Pressed: TLetters; override;
+    function Taps: TTaps; override;
+    procedure Show(AFrame: TPanelImage; const AHints: THints; AHeld: TRoleSet); override;
+    procedure Backlight(AOn: Boolean); override;
+  end;
+
+{ The lowest bit set in AMask (its shift). }
+function ShiftOf(AMask: culong): Integer;
+begin
+  Result := 0;
+  if AMask = 0 then
+    Exit;
+  while (AMask and 1) = 0 do
+  begin
+    AMask := AMask shr 1;
+    Inc(Result);
+  end;
+end;
+
+constructor TDesktop.Create;
+var
+  Why, Where: string;
+  Scr, Depth: cint;
+  Vis: PVisual;
+  Hints: TXSizeHints;
+begin
+  inherited Create;
+  FFingers := TFingers.Create;
+  Where := GetEnvironmentVariable('DISPLAY');
+  Why := X11Load;
+  if Why <> '' then
+    raise ENoDisplay.Create('no desktop window: ' + Why);
+  FDpy := XOpenDisplay(nil);
+  if FDpy = nil then
+    raise ENoDisplay.CreateFmt('no desktop window: the desktop (DISPLAY=%s) cannot be opened - from ssh, run it ' +
+      'in a terminal on the desktop, or ssh -X', [Where]);
+  Scr := XDefaultScreen(FDpy);
+  Vis := XDefaultVisual(FDpy, Scr);
+  Depth := XDefaultDepth(FDpy, Scr);
+  if (Vis = nil) or (Vis^.Class_ <> TrueColor) or (Depth < 24) then
+  begin
+    XCloseDisplay(FDpy);
+    FDpy := nil;
+    raise ENoDisplay.Create('no desktop window: the desktop is not in true colour (24 bits)');
+  end;
+  FRShift := ShiftOf(Vis^.RedMask);
+  FGShift := ShiftOf(Vis^.GreenMask);
+  FBShift := ShiftOf(Vis^.BlueMask);
+  FWin := XCreateSimpleWindow(FDpy, XRootWindow(FDpy, Scr), 0, 0, HP_WIDTH, HP_HEIGHT, 0, XBlackPixel(FDpy, Scr),
+    XBlackPixel(FDpy, Scr));
+  XStoreName(FDpy, FWin, 'bookpanel');
+  // a fixed size: the picture is drawn for it
+  FillChar(Hints, SizeOf(Hints), 0);
+  Hints.Flags := PMinSize or PMaxSize;
+  Hints.MinWidth := HP_WIDTH;
+  Hints.MaxWidth := HP_WIDTH;
+  Hints.MinHeight := HP_HEIGHT;
+  Hints.MaxHeight := HP_HEIGHT;
+  XSetWMNormalHints(FDpy, FWin, @Hints);
+  FWmDelete := XInternAtom(FDpy, 'WM_DELETE_WINDOW', 0);
+  XSetWMProtocols(FDpy, FWin, @FWmDelete, 1);
+  XSelectInput(FDpy, FWin, KeyPressMask or KeyReleaseMask or ButtonPressMask or ButtonReleaseMask or
+    Button1MotionMask or ExposureMask or StructureNotifyMask or FocusChangeMask);
+  if Assigned(XkbSetDetectableAutoRepeat) then
+    // a held key: one press, one release - not a release and a press each
+    // repeat (which would never be "held")
+    XkbSetDetectableAutoRepeat(FDpy, 1, nil);
+  XMapWindow(FDpy, FWin);
+  FGc := XCreateGC(FDpy, FWin, 0, nil);
+  SetLength(FBuf, HP_WIDTH * HP_HEIGHT);
+  FImage := XCreateImage(FDpy, Vis, Depth, ZPixmap, 0, PChar(@FBuf[0]), HP_WIDTH, HP_HEIGHT, 32, 0);
+  if FImage = nil then
+    raise ENoDisplay.Create('no desktop window: its image could not be made');
+  {$ifdef ENDIAN_LITTLE}
+  // the pixels are written as this machine's longwords
+  FImage^.ByteOrder := LSBFirst;
+  {$endif}
+  FFonts := THpFonts.Create;
+  XFlush(FDpy);
+end;
+
+destructor TDesktop.Destroy;
+begin
+  // (the image's pixels are FBuf's: XDestroyImage would free them - the
+  // image goes with the connection)
+  if FDpy <> nil then
+    XCloseDisplay(FDpy);
+  FFingers.Free;
+  FFonts.Free;
+  inherited Destroy;
+end;
+
+function TDesktop.Name: string;
+begin
+  Result := 'a desktop window (DISPLAY=' + GetEnvironmentVariable('DISPLAY') + ')';
+end;
+
+function TDesktop.Scale: Integer;
+begin
+  Result := 2;
+end;
+
+function TDesktop.HintsInFrame: Boolean;
+begin
+  Result := False;
+end;
+
+function TDesktop.FixedButtons: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TDesktop.Put;
+begin
+  if FClosed then
+    Exit;
+  XPutImage(FDpy, FWin, FGc, FImage, 0, 0, 0, 0, HP_WIDTH, HP_HEIGHT);
+  XFlush(FDpy);
+end;
+
+function TDesktop.Pressed: TLetters;
+var
+  E: TXEvent;
+  L: Char;
+begin
+  while XPending(FDpy) > 0 do
+  begin
+    XNextEvent(FDpy, @E);
+    case E.Type_ of
+      X_KeyPress, X_KeyRelease:
+        begin
+          case XLookupKeysym(@E, 0) of
+            XK_Up, XK_a: L := 'A';
+            XK_Down, XK_b: L := 'B';
+            XK_Return, XK_KP_Enter, XK_Right, XK_space, XK_x: L := 'X';
+            XK_Escape, XK_BackSpace, XK_Left, XK_y: L := 'Y';
+          else
+            L := #0;
+          end;
+          if L <> #0 then
+            if E.Type_ = X_KeyPress then
+            begin
+              Include(FKeys, L);
+              Include(FPulse, L);
+            end
+            else
+              Exclude(FKeys, L);
+        end;
+      X_ButtonPress:
+        if E.Button.Button = 1 then
+          FFingers.Down(-1, E.Button.X, E.Button.Y);
+      X_MotionNotify:
+        FFingers.Move(-1, E.Button.X, E.Button.Y);
+      X_ButtonRelease:
+        if E.Button.Button = 1 then
+          FFingers.Up(-1, E.Button.X, E.Button.Y);
+      X_FocusOut:
+        // nothing stays held behind another window's back
+        FKeys := [];
+      X_Expose:
+        Put;
+      X_ClientMessage:
+        if culong(E.Client.Data[0]) = FWmDelete then
+        begin
+          FClosed := True;
+          raise ESimulationEnd.Create('the window was closed');
+        end;
+      X_DestroyNotify:
+        begin
+          // taken away by another program: nothing to draw on any more
+          FClosed := True;
+          raise ESimulationEnd.Create('the window was destroyed');
+        end;
+    end;
+  end;
+  Result := FKeys + FPulse + FFingers.Held;
+  FPulse := [];
+end;
+
+function TDesktop.Taps: TTaps;
+begin
+  Result := FFingers.TakeTaps;
+end;
+
+procedure TDesktop.Show(AFrame: TPanelImage; const AHints: THints; AHeld: TRoleSet);
+var
+  W: TPanelImage;
+  I, S: Integer;
+begin
+  if FDark or FClosed then
+    Exit;
+  W := HpCompose(AFrame, AHints, AHeld, FFonts);
+  try
+    S := 0;
+    for I := 0 to High(FBuf) do
+    begin
+      FBuf[I] := (LongWord(W.Px[S]) shl FRShift) or (LongWord(W.Px[S + 1]) shl FGShift) or
+        (LongWord(W.Px[S + 2]) shl FBShift);
+      Inc(S, 3);
+    end;
+  finally
+    W.Free;
+  end;
+  Put;
+end;
+
+procedure TDesktop.Backlight(AOn: Boolean);
+begin
+  FDark := not AOn;
+  if FDark then
+  begin
+    FillDWord(FBuf[0], Length(FBuf), 0);
+    Put;
+  end;
+end;
+
 { ------------------------------------------------------------- detection }
 
 { The "compatible" names of the device tree's nodes under ADir that are
@@ -1478,18 +1741,23 @@ end;
 function FindDisplay(const AOptions: TDisplayOptions): TPanelDisplay;
 var
   Why, Compat: TStringList;
-  Want, Base, KCheck: string;
+  Want, Base, KCheck, Busy: string;
+  DpiPins: Boolean;
 begin
   Result := nil;
+  Want := AOptions.Display;
+  if Want = '' then
+    Want := 'auto';
+  if Want = 'desktop' then
+    Exit(TDesktop.Create);
   KCheck := KernelCheck;
   if KCheck <> '' then
     raise ENoDisplay.Create('this build''s copy of the kernel''s structures is wrong (' + KCheck +
       ') - nothing is driven');
-  Want := AOptions.Display;
-  if Want = '' then
-    Want := 'auto';
   Why := TStringList.Create;
   Compat := TStringList.Create;
+  Busy := '';
+  DpiPins := False;
   try
     for Base in ['/sys/firmware/devicetree/base', '/proc/device-tree'] do
       if DirectoryExists(Base) then
@@ -1501,17 +1769,40 @@ begin
     begin
       if (Compat.IndexOf('pimoroni,hyperpixel4') >= 0) or (Want = 'hyperpixel') then
       begin
+        DpiPins := True;
         if (Pos('goodix', InputNames) > 0) or (Want = 'hyperpixel') then
-          Exit(THyperPixel.Create(AOptions.Rotate, AOptions.TouchRotate));
-        raise ENoDisplay.Create('a HyperPixel 4 is set up (dtoverlay=vc4-kms-dpi-hyperpixel4) but its touch panel ' +
-          'does not answer: the board is not on, or it is the one without touch');
-      end;
-      if Compat.IndexOf('pimoroni,hyperpixel4square') >= 0 then
-        raise ENoDisplay.Create('a HyperPixel 4 Square is set up: bookpanel draws for the 800 x 480 one only');
-      Why.Add('no HyperPixel 4: its overlay is not in the device tree (dtoverlay=vc4-kms-dpi-hyperpixel4 in ' +
-        '/boot/firmware/config.txt)');
+          try
+            Exit(THyperPixel.Create(AOptions.Rotate, AOptions.TouchRotate));
+          except
+            on E: EDisplayBusy do
+            begin
+              // the desktop has it (or fpcReader): a window there, if there is one
+              if Want = 'hyperpixel' then
+                raise;
+              Busy := E.Message;
+              Why.Add(E.Message);
+            end;
+            on E: ENoDisplay do
+              if Want = 'hyperpixel' then
+                raise
+              else
+                Why.Add(E.Message);
+          end
+        else
+          Why.Add('a HyperPixel 4 is set up (dtoverlay=vc4-kms-dpi-hyperpixel4) but its touch panel does not ' +
+            'answer: the board is not on, or it is the one without touch');
+      end
+      else if Compat.IndexOf('pimoroni,hyperpixel4square') >= 0 then
+      begin
+        DpiPins := True;
+        Why.Add('a HyperPixel 4 Square is set up: bookpanel draws for the 800 x 480 one only');
+      end
+      else
+        Why.Add('no HyperPixel 4: its overlay is not in the device tree (dtoverlay=vc4-kms-dpi-hyperpixel4 in ' +
+          '/boot/firmware/config.txt)');
     end;
-    if (Want = 'auto') or (Want = 'hat') then
+    // (never the HAT's pins while a HyperPixel's overlay has them)
+    if ((Want = 'auto') or (Want = 'hat')) and not DpiPins then
     begin
       if not FileExists('/dev/spidev0.1') then
         Why.Add('no Display HAT Mini: SPI is off (/dev/spidev0.1 is not there - sudo raspi-config nonint do_spi 0, ' +
@@ -1526,6 +1817,20 @@ begin
             Why.Add('no Display HAT Mini: ' + E.Message);
         end;
     end;
+    if Want = 'auto' then
+    begin
+      if GetEnvironmentVariable('DISPLAY') = '' then
+        Why.Add('no desktop window: DISPLAY is not set (it is in a terminal on the desktop; the service has none)')
+      else
+        try
+          Exit(TDesktop.Create);
+        except
+          on E: ENoDisplay do
+            Why.Add(E.Message);
+        end;
+    end;
+    if Busy <> '' then
+      raise EDisplayBusy.Create(Busy);
     raise ENoDisplay.Create(TrimRight(Why.Text));
   finally
     Why.Free;

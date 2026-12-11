@@ -26,7 +26,12 @@ says what is done with its answer, handled by TPanel, never by a screen
 turn of the loop. THE DISPLAY IS LOOKED FOR AT EVERY START (the owner
 02:51: "It must check which it has and if none of them must exit with a
 display not found error") - never the HAT's pins while the HyperPixel's
-overlay is set. The same rules as the server otherwise.
+overlay is set. A DESKTOP WINDOW (delivery 54) when neither is there and
+DISPLAY is set: libX11 is LOADED (uPanelX11, dynlibs), never linked -
+FPC's xlib unit, even for its types alone, makes libX11 a library the
+program needs to start, and Lite has none (readelf -d bookpanel: NEEDED
+is libfreetype and libc only - keep it so). The same rules as the server
+otherwise.
 The server speaks epubunum's link (its notes/Link-protocol.md is the
 reference; the Delphi code there - demos/common/uLink.pas, uLinkSite.pas -
 is what these units were ported from) and the admin calls of
@@ -1680,4 +1685,78 @@ panel/bookpanel were there). The server and admin/ unchanged.
   buttons, the DRM mode set, touch, which way 90 turns it; KernelCheck
   on 32-bit ARM (the Zero on a 32-bit OS); fcl-image's FreeType on ARM.
 
-Last number used: 53
+Delivery 54 (on top of 53): THE PANEL AS A DESKTOP WINDOW (the owner
+11:11: "If running on a desktop - e.g. via monitor or VNC it would be
+nice to see it that way as well"; 53 built and ran its --check on his Pi
+5, aarch64). Files: panel/uPanelX11.pas (new), panel/uPanelHw.pas,
+panel/bookpanel.lpr, panel/README.md, README.md, CLAUDE.md,
+common/uVersion.pas (54).
+- TDesktop (uPanelHw): an 800 x 480 window, fixed size, the HyperPixel's
+  layout (HpCompose) through XPutImage of an XImage over our own pixels
+  (colour shifts from the visual's masks; byte order set to the
+  machine's). The mouse is a finger (TFingers); keys Up/a, Down/b,
+  Enter/Right/Space/x, Esc/Backspace/Left/y; autorepeat made detectable
+  (XkbSetDetectableAutoRepeat, when there). Closing it (WM_DELETE_WINDOW)
+  or destroying it ends bookpanel, exit 0. Sleep blanks it; a click wakes.
+- Found third in auto (after the HyperPixel and the HAT), when DISPLAY is
+  set; also when the HyperPixel is busy (the desktop runs on it): then a
+  window, not exit 4. `--display desktop` is for that run only - NOT kept
+  (the service has no DISPLAY and would look for one).
+- A QUICK PRESS WAS LOST (seen with xdotool): pressed and let go between
+  two looks (20 ms) never showed as held. Now a press is held for the
+  look after it (TDesktop's keys, TFingers' buttons - the HyperPixel's
+  quick taps too).
+- uPanelX11's records (XEvent, XButtonEvent, XClientMessageEvent,
+  XImage, Visual, XSizeHints) checked against gcc's Xlib.h at load
+  (X11Check), as uPanelKernel's.
+- SEEN HERE (Xvfb, xdotool, ImageMagick's import): the window found by
+  auto; rows and side buttons clicked (quick clicks too); Enter, Esc,
+  Down, y; asleep black, woken by a click; destroyed -> exit 0; no
+  DISPLAY -> the reason among the others, exit 3; the binary's NEEDED
+  without libX11. NOT SEEN: a real desktop's window manager (the close
+  box: WM_DELETE_WINDOW), Raspberry Pi OS's Wayland desktop through
+  XWayland, VNC.
+
+Delivery 55 (on top of 54 - 54 is not pushed yet): A BOX FOR SALE -
+notes only: notes/kickstarter.md (new), CLAUDE.md, common/uVersion.pas
+(55). PANEL_VERSION stays 0.0.54 (the panel did not change).
+- WHY (the owner, 2026-12-11, "not for build - just discovering
+  plausability"): a box (Zero 2 W, the HAT or the HyperPixel, a power
+  supply, an SD card) with a Pi OS Lite image of the server and the
+  panel; WiFi chosen at the first start; then the server with a Books
+  folder and the panel; a normal user. Then, 12:03: books are put in
+  "by a program like the Delphi BookManager ... tailored to uploading to
+  a server", "also a new feature for Creator"; paid for by Kickstarter;
+  SB Components (UK, campaigns before) as the maker. "This discussion
+  needs detailing in notes/kickstarter.md".
+- ANSWERED (in the note): no auto-login - two systemd units under a user
+  with no password; WiFi by the phone's captive portal (the panel shows
+  the hotspot and a QR code) or the HyperPixel's keyboard; the Zero is
+  2.4 GHz only; a reset at power-on; a read-only system; rpi-image-gen;
+  secrets made at the first start; A/B updates; the UK's PSTI and the
+  EU's CRA; the Zero 2 W until 2030; Pimoroni's displays have no such
+  promise; Kickstarter wants a working prototype.
+- FOUND: bookmanagerd answers /upload and /upload/check 507 today. The
+  sender exists in epubunum (the Delphi BookManager -> Creator and ->
+  Android readers, Link-protocol.md section 8); a receiver here, and a
+  role that may write (admin, or a new "library" role - a link change,
+  epubunum first), are the work. Creator = EpubBuilder's public name.
+- The repository has NO LICENCE FILE - asked in the note (12.7).
+- Nothing decided; no code.
+
+Delivery 56 (on top of 55): A PICO MODEL - notes only:
+notes/kickstarter.md (section 14 new, question 12.9, sources), CLAUDE.md,
+common/uVersion.pas (56).
+- WHY (the owner, 12:29): "Would a Pico2W with SD Card + display work?
+  One core could do display and the other serving." Answered: yes for a
+  HAT-sized box, not the HyperPixel; a new program in C on the Pico SDK
+  (Free Pascal's RP2350 support not found), its own repository. Tight:
+  520 KB of RAM (PSRAM boards ease it), about 1 MB/s over WiFi. Gains: no
+  OS, firmware in flash, A/B by the boot ROM - 8's duties lighter. 12:40
+  ("there are alternative small displays"): the table of 14.3 - Display
+  Pack 2.0 (the HAT's twin), Waveshare's Pico-LCD and ResTouch boards
+  (2.8" and 3.5" with SD slots), Presto (a finished RP2350B device with
+  touch, SD, PSRAM, WiFi). A one- or two-day spike suggested (14.6).
+- Nothing decided; no code.
+
+Last number used: 56

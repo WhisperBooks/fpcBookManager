@@ -21,7 +21,7 @@ uses
 
 const
   { The panel's version: the build of the repository it came with. }
-  PANEL_VERSION = '0.0.53';
+  PANEL_VERSION = '0.0.54';
 
 type
   TPanel = class;

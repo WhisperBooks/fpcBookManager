@@ -1,16 +1,18 @@
-# bookpanel - bookmanagerd on a Display HAT Mini or a HyperPixel 4
+# bookpanel - bookmanagerd on a Display HAT Mini, a HyperPixel 4 or a desktop
 
-A Raspberry Pi Zero 2 W with one of Pimoroni's screens as the server's
-own little screen and buttons:
+A Raspberry Pi (a Zero 2 W, a Pi 5) with one of Pimoroni's screens as the
+server's own little screen and buttons - or a window on a desktop:
 
 - the [Display HAT Mini](https://shop.pimoroni.com/products/display-hat-mini)
   (320 x 240, four buttons, an RGB LED), or
 - the [HyperPixel 4](https://shop.pimoroni.com/products/hyperpixel-4)
   (800 x 480, touch - the one fpcReader runs on): the same screens twice
   the size, the four buttons drawn at its sides and touched; a row of a
-  list, or a digit of a code, can be touched too.
+  list, or a digit of a code, can be touched too; or
+- a **window on a desktop** - a monitor's, VNC's, `ssh -X`'s: the
+  HyperPixel's layout, clicked with the mouse, or worked by the keys.
 
-**Which one it has is looked for at every start** (below); with neither,
+**Which one it has is looked for at every start** (below); with none,
 bookpanel says "display not found", with why, and ends (exit 3).
 
 It does what the admin program's tabs do that a screen and four buttons
@@ -67,9 +69,36 @@ At every start, in this order:
    second. Pulses: the HAT is there. None: it is not, and every pin taken
    for the look is let go of.
 
+3. **A desktop window**, when neither is here and there is a desktop to
+   open it on (`DISPLAY` is set: a terminal on the desktop, VNC, `ssh
+   -X`) - and also when the desktop itself runs on the HyperPixel and so
+   has it. The service has no desktop, so it never opens a window.
+
 `bookpanel --display hat` (or `hyperpixel`) takes that one without the
 look - for when the look is wrong on your board; `--display auto` looks
-again. Both are kept.
+again. Both are kept. `bookpanel --display desktop` opens the window this
+once (it is not kept: the service, which has no desktop, would look for
+one) - for a Pi that has a screen of Pimoroni's too.
+
+## On a desktop
+
+The window is 800 x 480: the HyperPixel's layout, the four buttons at
+its sides. Click a button (held: held), click a row of a list to open
+it, click a digit of a code to choose it. Or the keys:
+
+| Key | Does |
+|---|---|
+| Up, `a` | Up |
+| Down, `b` | Down |
+| Enter, Right, Space, `x` | OK / Open |
+| Esc, Backspace, Left, `y` | Back (held 1 s: the start) |
+
+Closing the window ends bookpanel. It needs nothing installed beyond what
+a desktop has: libX11 is loaded when the window is opened, never linked -
+the same bookpanel still starts on Raspberry Pi OS Lite. Raspberry Pi
+OS's own desktop (Wayland) runs it through XWayland. Its window goes dark
+after 2 minutes untouched like the screens do (`--sleep 0`: never); a
+click wakes it.
 
 **The HyperPixel and fpcReader**: one screen, one program. While
 fpcReader has it, bookpanel says the HyperPixel "is in use by another
@@ -210,6 +239,7 @@ bookpanel`):
     bookpanel --server local|auto|ADDRESS   where the server is
     bookpanel --settings FILE               the server's settings (local; else ~/.config/bookmanagerd/bookmanagerd.json)
     bookpanel --display auto|hat|hyperpixel looked for, or taken as named
+    bookpanel --display desktop             a desktop window, this time only (not kept)
     bookpanel --flip on|off                 the HAT the other way round
     bookpanel --rotate 90|270               the HyperPixel's picture turned
     bookpanel --touchrotate same|0|90|180|270   its touches
