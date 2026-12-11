@@ -8,17 +8,20 @@ conventions); where this file is silent, that one applies.
 
 A headless BookManager in Free Pascal (`server/`, bookmanagerd) and its
 Lazarus admin program (`admin/`, BookManagerAdmin); `common/` is shared.
-`panel/` (delivery 49) is bookpanel: the server on a Pimoroni Display HAT
-Mini's screen and four buttons, or (50) a HyperPixel 4's, the buttons
-drawn and touched - PYTHON 3, the one part that is not Pascal
-(Pimoroni's display driver is Python): standard library, Pillow,
-Pimoroni's st7789 and pygame (Debian's) only. THE DISPLAY IS LOOKED FOR
-AT EVERY START (the owner 2026-12-11 02:51: "It must check which it has
-and if none of them must exit with a display not found error") - never
-the HAT's pins while the HyperPixel's overlay is set; the same rules otherwise (ASCII, a docstring
-on every class and function, no secret logged or printed). Its link 2 is
-linkclient.py's own, checked against the protocol's test vectors at
-every start: a change to the link's proofs is made there too.
+`panel/` is bookpanel: the server on a Pimoroni Display HAT Mini's screen
+and four buttons, or a HyperPixel 4's, the buttons drawn and touched -
+C++17 SINCE DELIVERY 52 (the owner 2026-12-11 03:27: "didn't want
+Python" - the Python panel of 49 - 50 was removed from the repository,
+49d0e00; never bring Python back). g++ and FreeType only; GPIO (the
+character device, v2), spidev, KMS/DRM and evdev by the kernel's own
+headers - no libgpiod, libdrm, SDL. Built by `make` in panel/ (the
+install script builds it on the Pi). THE DISPLAY IS LOOKED FOR AT EVERY
+START (the owner 02:51: "It must check which it has and if none of them
+must exit with a display not found error") - never the HAT's pins while
+the HyperPixel's overlay is set. The same rules otherwise (ASCII, a
+comment on every declaration, no secret logged or printed). Its link 2
+is link.cpp's own, checked against the protocol's test vectors at every
+start: a change to the link's proofs is made there too.
 The server speaks epubunum's link (its notes/Link-protocol.md is the
 reference; the Delphi code there - demos/common/uLink.pas, uLinkSite.pas -
 is what these units were ported from) and the admin calls of
@@ -1609,4 +1612,33 @@ folder (it was server/linktest only; linktest.lpr stays tracked), `*.log`,
 and panel/cpp/bookpanel (the C++ panel's build, coming). Files:
 .gitignore, CLAUDE.md, common/uVersion.pas (51).
 
-Last number used: 51
+Delivery 52 (on top of 51 and the owner's 49d0e00 "Remove python"): THE
+PANEL IN C++ (the owner 03:09 "Can we havce a C/C++ version", 03:27 "I'm
+removing panel - didn't want Python"). Files: panel/ (new: panel.cpp,
+link.cpp/.hpp, hw.cpp/.hpp, gfx.cpp/.hpp, json.cpp/.hpp,
+sha256.cpp/.hpp, Makefile, install.sh, README.md), .gitignore
+(panel/bookpanel, not panel/cpp/), README.md, CLAUDE.md,
+common/uVersion.pas (52).
+- The same program as 50: screens, buttons, settings file
+  (~/.config/bookpanel/panel.json), options, exit codes 3 / 4, service.
+  Detection as 50 (device tree + Goodix; TE pulses on GPIO 25).
+- HAT: ST7789 by spidev write() (4096 a time, RGB565 big-endian, 180 =
+  the pixels last first), Pimoroni's start sequence; lines by
+  GPIO_V2_GET_LINE_IOCTL on the chip labelled pinctrl-bcm2835 / -bcm2711
+  / -rp1 (else pinctrl-*); TE by an edge request. HyperPixel: the first
+  /dev/dri/card* with a connected DPI connector, its preferred mode on a
+  32-bit dumb buffer (SETCRTC fails -> busy, exit 4), the CRTC put back at
+  the end; Goodix by EVIOCGNAME, MT protocol B (one-finger fallback),
+  axes by EVIOCGABS. SIGTERM / SIGINT end it cleanly (screen dark).
+- SEEN HERE (x86-64, g++ 13, -Wall -Wextra clean): selfTest; --check both
+  ways; --adopt from stdin (state 0600); no display -> exit 3 with both
+  reasons; --sim (HAT) against the server: every screen, a reader paired
+  by its code, a pairing ended... (as 50: the pictures match the Python
+  panel's); a 6a code shown, hidden, refused; not paired; --sim-display
+  hyperpixel: rows and digits touched, a reader paired by touch alone.
+- NOT KNOWN UNTIL THE PI: everything of hw.cpp but the simulation - no
+  GPIO chip, SPI, DRM or touch device here: the ST7789 driven, the TE
+  look, the buttons, the DRM mode set, touch, which way 90 turns it; the
+  build on the Zero (g++ there: a minute or two).
+
+Last number used: 52

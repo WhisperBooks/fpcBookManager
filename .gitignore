@@ -13,7 +13,7 @@ backup/
 server/bookmanagerd
 linktest
 admin/BookManagerAdmin
-panel/cpp/bookpanel
+panel/bookpanel
 # logs
 *.log
 # what fpc -s leaves (tools/check-macos.sh cleans up after itself)
