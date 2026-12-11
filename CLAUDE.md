@@ -1886,4 +1886,40 @@ CLAUDE.md, common/uVersion.pas (62). PANEL_VERSION stays 0.0.59.
   The spike times it four ways.
 - Nothing decided; no code.
 
-Last number used: 62
+Delivery 63 (on top of 36e5018): A HANDOVER - notes only: CLAUDE.md,
+common/uVersion.pas (63). PANEL_VERSION stays 0.0.59.
+- SEEN (the owner, 17:12): 57 WORKS on the Zero 2 W with the HyperPixel -
+  the backlight comes back after Ctrl+C and at the next start.
+- 58 (Readers asking to pair, last on the start) and 59 (join an account
+  by a code; the server rebuilt too): COMPILED ON THE ZERO, NOT TESTED
+  YET (the owner is running several tests at once). 59 has never met the
+  real link.epubunum.com, and no phone has scanned its QR code.
+- THE ZERO'S SERVER is run by hand, not a service; as one: sudo
+  ./bookmanagerd --install-service, then sudo sh panel/install.sh - and
+  --activate again (or Join from the panel) if the service's user is not
+  the owner's (the settings are per user).
+- A PROTOTYPE FOR THE OWNER'S SISTER (planned, 13:46): her WiFi added
+  beforehand (sudo nmcli connection add type wifi con-name sister ifname
+  wlan0 ssid ... wifi-sec.key-mgmt wpa-psk wifi-sec.psk ...
+  connection.autoconnect yes - tested with a phone hotspot of the same
+  name and password; 2.4 GHz only); both programs services; LEAVE the
+  owner's account (59) so she joins hers by the panel's code; her books
+  put on it first (no upload yet - notes/kickstarter.md 5).
+- ON THE WAY: the second Zero 2 W with the Display HAT Mini (the HAT never
+  seen yet - its sims only), and a Pimoroni Presto (the spike of
+  notes/kickstarter.md 14.6 / 14.7).
+- UNDECIDED (the owner "will think it over", 17:10): a 2.4 GHz checker
+  for buyers. Answered then: a web page cannot see WiFi bands (no browser
+  API); Windows (netsh wlan show networks mode=bssid / the Native WiFi
+  API), Linux (nmcli -f SSID,CHAN,FREQ dev wifi) and Android (a scan,
+  location permission) can; macOS partly (CoreWLAN; names hidden without
+  location permission); iPhone cannot (the current network's name only,
+  no band, no scan). A scan is needed, not the band connected to (one
+  name on both bands, phones prefer 5 GHz). Offered: a guided web page
+  (per-device instructions, and the router settings that shut it out -
+  2.4 GHz off, separate names per band, WPA3-only on 2.4, "Wi-Fi 6
+  only"), "Check my WiFi" in the admin program (Lazarus: Windows, Linux),
+  and the box's own first start saying "not seen - out of range or not
+  2.4 GHz". NOT in the notes yet; nothing built.
+
+Last number used: 63
