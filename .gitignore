@@ -11,8 +11,11 @@ backup/
 *.dbg
 *.exe
 server/bookmanagerd
-server/linktest
+linktest
 admin/BookManagerAdmin
+panel/cpp/bookpanel
+# logs
+*.log
 # what fpc -s leaves (tools/check-macos.sh cleans up after itself)
 ppas.sh
 symbol_order.fpc

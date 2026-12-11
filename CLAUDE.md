@@ -1602,4 +1602,11 @@ panel/README.md, README.md, CLAUDE.md, common/uVersion.pas (50).
   from pygame on the Zero (fpcReader's is seen); which way 90 turns it;
   whether the touches land (touchrotate); the backlight's name.
 
-Last number used: 50
+Delivery 51 (on top of 50, pushed as 4f2a216 "Panel" - checked here: the
+push is 49 + 50 byte for byte): .GITIGNORE (the owner 03:21: "the
+linktest app needs to get .gitignore as do *.log"). `linktest` in any
+folder (it was server/linktest only; linktest.lpr stays tracked), `*.log`,
+and panel/cpp/bookpanel (the C++ panel's build, coming). Files:
+.gitignore, CLAUDE.md, common/uVersion.pas (51).
+
+Last number used: 51
