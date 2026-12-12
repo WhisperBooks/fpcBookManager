@@ -21,7 +21,7 @@ uses
 
 const
   { The panel's version: the build of the repository it came with. }
-  PANEL_VERSION = '0.0.65';
+  PANEL_VERSION = '0.0.69';
 
 type
   TPanel = class;
@@ -209,8 +209,13 @@ type
       const ASettings: string; ASleepAfter: Integer; AUseLed: Boolean; const AButtons: string);
     { Lets go of what it made. }
     destructor Destroy; override;
-    { Until AStop is set (signals) or a simulation ends. }
-    procedure Loop(var AStop: Boolean);
+    { Until AStop is set (signals) or a simulation ends; AGrab set (SIGUSR1)
+      writes the screen as a PNG (Grab) and is cleared. }
+    procedure Loop(var AStop, AGrab: Boolean);
+    { The screen as it is drawn now, as fpcReader's grab: logs/screen-
+      YYYYMMDD-HHNNSS.png beside the program, else in
+      ~/.local/state/bookpanel (delivery 69). }
+    procedure Grab;
     { The screen dark, the LED off. }
     procedure Close;
     { The screen on top. }
@@ -2911,7 +2916,7 @@ begin
   end;
 end;
 
-procedure TPanel.Loop(var AStop: Boolean);
+procedure TPanel.Loop(var AStop, AGrab: Boolean);
 var
   Now_: Double;
   Job: TPanelJob;
@@ -2984,6 +2989,11 @@ begin
         FHw.Show(Img, Hints, Held);
       end;
     end;
+    if AGrab then
+    begin
+      AGrab := False;
+      Grab;
+    end;
     if FUseLed then
       LedNow(LR, LG, LB)
     else
@@ -3002,6 +3012,57 @@ begin
     end;
     Sleep(20);
   end;
+end;
+
+procedure TPanel.Grab;
+var
+  Img: TPanelImage;
+  Hints: THints;
+  Name, Dir, Path: string;
+  Saved: Boolean;
+begin
+  // drawn afresh: what is on the screen when it is on, what it would show
+  // when it is off (the HAT's display cannot be read back). Where and how
+  // fpcReader puts its grabs (the owner 14:19: "that put the png in
+  // panel's folder"): logs/ beside the program; the service's
+  // /usr/local/bin is not the user's, so then ~/.local/state/bookpanel
+  Name := FormatDateTime('"screen-"yyyymmdd"-"hhnnss', Now) + '.png';
+  Saved := False;
+  Path := '';
+  try
+    Img := Render(Hints);
+    try
+      Dir := ExtractFilePath(ExpandFileName(ParamStr(0))) + 'logs';
+      if ForceDirectories(Dir) then
+      begin
+        Path := IncludeTrailingPathDelimiter(Dir) + Name;
+        Saved := Img.SavePng(Path);
+      end;
+      if not Saved then
+      begin
+        Dir := GetEnvironmentVariable('XDG_STATE_HOME');
+        if Dir = '' then
+          Dir := IncludeTrailingPathDelimiter(GetEnvironmentVariable('HOME')) + '.local/state';
+        Dir := IncludeTrailingPathDelimiter(Dir) + 'bookpanel';
+        if ForceDirectories(Dir) then
+        begin
+          Path := IncludeTrailingPathDelimiter(Dir) + Name;
+          Saved := Img.SavePng(Path);
+        end;
+      end;
+    finally
+      Img.Free;
+    end;
+    if Saved then
+      WriteLn('bookpanel: grab: ', Path)
+    else
+      WriteLn(StdErr, 'bookpanel: grab: the screen could not be written (logs/ beside the program, ' +
+        '~/.local/state/bookpanel)');
+  except
+    on E: Exception do
+      WriteLn(StdErr, 'bookpanel: grab: ', E.Message);
+  end;
+  Flush(Output);
 end;
 
 procedure TPanel.Close;

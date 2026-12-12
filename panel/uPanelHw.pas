@@ -205,6 +205,13 @@ begin
 end;
 
 type
+  { The kernel did not give the lines asked for; Errno says why. }
+  EGpioLines = class(Exception)
+  public
+    { The errno of the request. }
+    Errno: cint;
+  end;
+
   { Some lines of a chip, taken: read, set, or watched for edges. }
   TGpioLines = class
   private
@@ -233,6 +240,8 @@ constructor TGpioLines.Create(AChip: cint; const AOffsets: array of DWord; AFlag
 var
   Req: TGpioLineRequest;
   I: Integer;
+  E: EGpioLines;
+  Err: cint;
 begin
   inherited Create;
   FFd := -1;
@@ -251,7 +260,12 @@ begin
     Req.Config.Attrs[0].Mask := Mask;
   end;
   if KIoctl(AChip, GPIO_V2_GET_LINE_IOCTL, @Req) < 0 then
-    raise Exception.CreateFmt('GPIO lines not had (error %d)', [fpGetErrno]);
+  begin
+    Err := fpGetErrno;
+    E := EGpioLines.CreateFmt('GPIO lines not had (error %d)', [Err]);
+    E.Errno := Err;
+    raise E;
+  end;
   FFd := Req.Fd;
 end;
 
@@ -379,7 +393,20 @@ begin
   if FChip < 0 then
     raise ENoDisplay.Create('no Display HAT Mini: ' + Why);
   try
-    FDcBl := TGpioLines.Create(FChip, [HAT_DC, HAT_BL], GPIO_V2_LINE_FLAG_OUTPUT, 'bookpanel-lcd', 0);
+    try
+      FDcBl := TGpioLines.Create(FChip, [HAT_DC, HAT_BL], GPIO_V2_LINE_FLAG_OUTPUT, 'bookpanel-lcd', 0);
+    except
+      // seen on the Zero 2 W, 2026-12-12 (delivery 67): with dtparam=spi=on
+      // SPI0 has GPIO 9 as its MISO and the kernel refuses it with EINVAL -
+      // the HAT wires it as the display's D/C
+      on E: EGpioLines do
+        if E.Errno = ESysEINVAL then
+          raise ENoDisplay.CreateFmt('no Display HAT Mini: GPIO %d is refused (error %d) - SPI0 has it as its ' +
+            'MISO, and the HAT wires it as the display''s D/C: dtoverlay=spi0-2cs,no_miso in ' +
+            '/boot/firmware/config.txt, then a reboot (sudo sh install.sh adds it)', [HAT_DC, E.Errno])
+        else
+          raise;
+    end;
     FSpi := FpOpen('/dev/spidev0.1', O_RDWR);
     if FSpi < 0 then
       raise Exception.CreateFmt('/dev/spidev0.1: error %d', [fpGetErrno]);

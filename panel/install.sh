@@ -17,7 +17,9 @@
 #   - fpc: ./bookpanel, built as the folder's owner, put in /usr/local/bin
 #   - the HyperPixel 4's overlay in config.txt: its backlight made the
 #     video group's (a udev rule), SPI left alone (the HyperPixel has its
-#     pins); else SPI on (raspi-config) - a reboot when it was off
+#     pins); else SPI on (raspi-config) and dtoverlay=spi0-2cs,no_miso in
+#     config.txt (GPIO 9, SPI0's MISO, is the HAT's D/C) - a reboot when
+#     either was not there
 #   - the user in the groups spi, gpio, video, render and input
 #   - /etc/systemd/system/bookpanel.service, as the user, started with the
 #     Pi and again when it fails - not when no display was found (3) or
@@ -103,14 +105,31 @@ if [ -n "$HYPERPIXEL" ]; then
         echo "($RULES is there with other rules in it: left as it is - the panel dims the backlight only" >&2
         echo " when the video group may write /sys/class/backlight/*/brightness)" >&2
     fi
-elif command -v raspi-config >/dev/null 2>&1; then
-    echo "== SPI (the Display HAT Mini)"
-    if [ "$(raspi-config nonint get_spi)" != 0 ]; then
-        raspi-config nonint do_spi 0
-        REBOOT=yes
-    fi
 else
-    echo "(no raspi-config: turn SPI on yourself - dtparam=spi=on in config.txt)"
+    if command -v raspi-config >/dev/null 2>&1; then
+        echo "== SPI (the Display HAT Mini)"
+        if [ "$(raspi-config nonint get_spi)" != 0 ]; then
+            raspi-config nonint do_spi 0
+            REBOOT=yes
+        fi
+    else
+        echo "(no raspi-config: turn SPI on yourself - dtparam=spi=on in config.txt)"
+    fi
+    # GPIO 9 is SPI0's MISO and the HAT's D/C: while SPI0 claims it the
+    # kernel refuses it to bookpanel (error 22 - seen on the Zero 2 W,
+    # delivery 67). The overlay keeps SPI0 and both chip selects without it.
+    if grep -Eq '^[[:space:]]*dtoverlay=spi0-2cs([,:].*)?no_miso' "$CONFIG" 2>/dev/null; then
+        :
+    elif grep -Eq '^[[:space:]]*dtoverlay=spi0-2cs' "$CONFIG" 2>/dev/null; then
+        echo "($CONFIG has a dtoverlay=spi0-2cs line of its own: add ,no_miso to it yourself, then a reboot -" >&2
+        echo " the HAT needs GPIO 9, which SPI0 otherwise holds as its MISO)" >&2
+    elif [ -f "$CONFIG" ]; then
+        echo "== $CONFIG: dtoverlay=spi0-2cs,no_miso (GPIO 9 for the HAT's D/C, not SPI0's MISO)"
+        printf '\n[all]\n# bookpanel: the Display HAT Mini wires GPIO 9 (SPI0 MISO) as its D/C\ndtoverlay=spi0-2cs,no_miso\n' >> "$CONFIG"
+        REBOOT=yes
+    else
+        echo "(no config.txt found: add dtoverlay=spi0-2cs,no_miso to it yourself, then a reboot)" >&2
+    fi
 fi
 for G in spi gpio video render input; do
     if getent group "$G" >/dev/null; then
@@ -149,7 +168,7 @@ EOF
 systemctl daemon-reload
 systemctl enable bookpanel >/dev/null
 if [ -n "$REBOOT" ]; then
-    echo "SPI was off: it is on from the next start - sudo reboot, and the panel starts with the Pi"
+    echo "SPI or its overlay changed: it takes effect at the next start - sudo reboot, and the panel starts with the Pi"
 else
     systemctl restart bookpanel || true
     sleep 3

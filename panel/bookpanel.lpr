@@ -64,10 +64,17 @@ var
     goes dark. }
   GStop: Boolean = False;
 
-{ SIGTERM / SIGINT / SIGHUP / SIGQUIT. }
+  { Set by SIGUSR1: the screen written as a PNG at the next turn of the
+    loop (TPanel.Grab - delivery 68), then cleared. }
+  GGrab: Boolean = False;
+
+{ SIGTERM / SIGINT / SIGHUP / SIGQUIT; SIGUSR1. }
 procedure OnSignal(ASignal: cint); cdecl;
 begin
-  GStop := True;
+  if ASignal = SIGUSR1 then
+    GGrab := True
+  else
+    GStop := True;
 end;
 
 { A line read from the terminal without showing it. }
@@ -386,6 +393,8 @@ begin
   FpSigAction(SIGINT, @Act, nil);
   FpSigAction(SIGHUP, @Act, nil);
   FpSigAction(SIGQUIT, @Act, nil);
+  // the screen to a PNG: pkill -USR1 -x bookpanel (delivery 68)
+  FpSigAction(SIGUSR1, @Act, nil);
   FpSignal(SIGPIPE, SignalHandler(SIG_IGN));
 
   Hw := nil;
@@ -470,7 +479,7 @@ begin
     Panel := TPanel.Create(Hw, State, Options, Settings, SleepAfter, UseLed, State.Text('buttons'));
     try
       try
-        Panel.Loop(GStop);
+        Panel.Loop(GStop, GGrab);
       except
         on E: ESimulationEnd do
           ;

@@ -81,11 +81,16 @@ At every start, in this order:
    second. Pulses: the HAT is there. None: it is not, and every pin taken
    for the look is let go of. **The look itself drives GPIO 9 and 13** (the
    HAT's D/C and backlight) and sends the display's start to
-   `/dev/spidev0.1`. GPIO 9 is also SPI0's MISO: on a Pi whose SPI is on
-   for some other board that reads over SPI0, that board stops reading
-   until a restart (a line let go of stays a GPIO input). bookpanel is
-   meant for a Pi of its own; on a shared one, `--display hyperpixel` or
-   `--display desktop` skips the look.
+   `/dev/spidev0.1`. **GPIO 9 is also SPI0's MISO**, and while SPI0 holds
+   it the kernel refuses it (error 22 - seen on the Zero 2 W, build 67;
+   bookpanel then says so): the HAT needs SPI0 without its MISO,
+   `dtoverlay=spi0-2cs,no_miso` in `/boot/firmware/config.txt` (install.sh
+   adds it; Building, below). So a board that reads over SPI0 cannot share
+   the Pi with the HAT; and on a Pi without that line the look cannot take
+   GPIO 9 from such a board either. (Before build 67 this README said the
+   look took GPIO 9 from SPI0 - read from the code, never seen; today's
+   kernels refuse it.) bookpanel is meant for a Pi of its own;
+   `--display hyperpixel` or `--display desktop` skips the look.
 
 3. **A desktop window**, when neither is here and there is a desktop to
    open it on (`DISPLAY` is set: a terminal on the desktop, VNC, `ssh
@@ -228,8 +233,13 @@ this computer" and nothing more is needed. Run as another user, pair it
 over the network instead: `./bookpanel --server 127.0.0.1 --adopt`.
 
 For the display:
-- **Display HAT Mini**: `sudo raspi-config nonint do_spi 0`,
-  `sudo usermod -aG spi,gpio $USER`, a reboot.
+- **Display HAT Mini**: `sudo raspi-config nonint do_spi 0`, SPI0
+  without its MISO (GPIO 9 is the HAT's D/C - Which display, above),
+  `sudo usermod -aG spi,gpio $USER`, a reboot:
+
+      printf '[all]\ndtoverlay=spi0-2cs,no_miso\n' | sudo tee -a /boot/firmware/config.txt
+
+  After the reboot `pinctrl get 9` no longer says SPI0_MISO.
 - **HyperPixel 4**: `dtoverlay=vc4-kms-dpi-hyperpixel4` in
   `/boot/firmware/config.txt` (fpcReader's notes/pi-zero2w.md),
   `sudo usermod -aG video,render,input $USER`, a reboot; for the
@@ -246,8 +256,10 @@ It installs `libfreetype-dev` and the DejaVu fonts, builds `bookpanel`
 with your `fpc` (as the folder's owner) and puts it in `/usr/local/bin`.
 With the HyperPixel's overlay in config.txt it writes the backlight's udev
 rule (not over a `90-backlight.rules` that holds something else - delivery
-65) and leaves SPI alone; else it turns SPI on (a reboot when it was
-off). It puts the user in the groups `spi`, `gpio`, `video`, `render` and
+65) and leaves SPI alone; else it turns SPI on and adds
+`dtoverlay=spi0-2cs,no_miso` to config.txt (build 67; a `spi0-2cs` line
+of your own without `no_miso` is left, and said) - a reboot when either
+was not there. It puts the user in the groups `spi`, `gpio`, `video`, `render` and
 `input`, takes away what the Python panel left (`/opt/bookpanel` - when a
 Python venv is in it), and makes the service `bookpanel` - started with the Pi, as that user,
 started again when it fails (but not after "display not found" or "in
@@ -317,6 +329,21 @@ bookpanel`):
     bookpanel --led on|off
     bookpanel --forget                      forget the pairing (end it on the server too)
     bookpanel --check                       ask the server once and say how it is
+
+## A picture of the screen
+
+    pkill -USR1 -x bookpanel
+
+writes what the panel shows as a PNG, as fpcReader's grab does: in
+`logs/` beside the program (`./bookpanel` run in its folder: that
+folder's `logs/screen-YYYYMMDD-HHNNSS.png`), else - the service runs
+`/usr/local/bin/bookpanel`, which is not the user's to write in - in
+`~/.local/state/bookpanel/`. Build 69. The line `bookpanel: grab: <the
+file>` says where (`journalctl -u bookpanel` for the service). It is
+drawn afresh, not read back (the HAT's display cannot be): with the
+screen off, it is what would be shown. The HyperPixel's four buttons at
+its sides are not in it. A bookpanel before build 68 ENDS on SIGUSR1
+(build 68 itself wrote /tmp/bookpanel-screen.png; 69 put it here).
 
 ## Without a display
 

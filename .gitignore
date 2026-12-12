@@ -16,6 +16,8 @@ admin/BookManagerAdmin
 panel/bookpanel
 # logs
 *.log
+# bookpanel's grabs (pkill -USR1 -x bookpanel - delivery 69)
+panel/logs/
 # what fpc -s leaves (tools/check-macos.sh cleans up after itself)
 ppas.sh
 symbol_order.fpc

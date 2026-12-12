@@ -2076,4 +2076,72 @@ README.md, CLAUDE.md, common/uVersion.pas (66). PANEL_VERSION stays
   GPIO 7 (CE1, so /dev/spidev0.1) - all as the code has them. Nothing
   seen on it yet.
 
-Last number used: 66
+Delivery 67 (on top of 66): THE HAT'S FIRST START - GPIO 9. Files:
+panel/uPanelHw.pas, panel/uPanelUi.pas (PANEL_VERSION 0.0.67),
+panel/install.sh, panel/README.md, CLAUDE.md, common/uVersion.pas (67).
+Server and admin/ unchanged.
+- SEEN (the owner, 13:44, the second Zero 2 W with the Display HAT Mini,
+  build 65 or 66's panel): "no Display HAT Mini: GPIO lines not had
+  (error 22)" - the FIRST line request, D/C (9) and backlight (13).
+- THE CAUSE (read, matched by others' reports, not yet seen fixed here):
+  dtparam=spi=on gives GPIO 9 to SPI0 as its MISO; the HAT wires it as
+  the display's D/C; today's kernels refuse a GPIO a pin mux holds, and
+  pinctrl's pin_request answers EINVAL, not EBUSY (a Pi 5 user of the
+  same HAT family: dmesg "pin gpio9 already requested by ...spi; cannot
+  claim"). Pimoroni's own Python stack meets the same (gpiodevice). The
+  fix used by others: dtoverlay=spi0-2cs,no_miso (SPI0 and both chip
+  selects without the MISO). The owner was given the line to add by hand
+  at 13:4x, with `pinctrl get 9` to check after the reboot.
+- Changed: a GPIO request raises EGpioLines (with its errno); THat says
+  EINVAL on the D/C line in words (the overlay, the reboot, install.sh
+  adds it) - still "display not found", exit 3. install.sh, on the HAT's
+  branch, appends "[all]" + dtoverlay=spi0-2cs,no_miso to config.txt
+  when no spi0-2cs line has no_miso (a spi0-2cs line of the owner's own
+  without it is left, and said) and asks for a reboot. The README's
+  claim that the look takes GPIO 9 from SPI0 (64's review, "not changed,
+  written down") was read from code, never seen, and is wrong on today's
+  kernels: corrected.
+- SEEN HERE (x86-64, FPC 3.2.2): the panel -B, hints and notes the same
+  123 lines as 66's at -vewhn, made fresh from both; --sim runs; the
+  installer's overlay step run on a stand-in config.txt (added once, not
+  twice).
+- NOT KNOWN UNTIL THE ZERO: that the overlay frees GPIO 9 there (kernel
+  of trixie); everything after it on the HAT - the tearing look on GPIO
+  25, the picture, the buttons, the LED (all as before: never run).
+
+Delivery 68 (on top of 67): A PICTURE OF THE PANEL'S SCREEN. Files:
+panel/bookpanel.lpr, panel/uPanelUi.pas (PANEL_VERSION 0.0.68),
+panel/README.md, CLAUDE.md, common/uVersion.pas (68).
+- SEEN (the owner, 14:04): delivery 67's overlay by hand - `pinctrl get
+  9` "ip -- | lo // GPIO9 = input" after the reboot, and the panel
+  "Working..." on the Display HAT Mini: ITS FIRST START. What he saw of
+  the picture, buttons and LED: not said yet. He asked how to join the
+  link site from the panel - told: Server, Link site, Join (build 59,
+  there already); not yet tried on the real site.
+- 14:14 "How do I grab panel?": SIGUSR1 (pkill -USR1 -x bookpanel)
+  writes the screen, drawn afresh by Render (the HAT's ST7789 cannot be
+  read back), to /tmp/bookpanel-screen.png and says so on stdout.
+  TPanel.Loop(var AStop, AGrab). A panel before 68 ends on SIGUSR1 (its
+  default) - said in the README. WHERE: changed by 69.
+- SEEN HERE (x86-64, FPC 3.2.2): -B at -vewhn, the same lines as 67's but
+  one hint fewer (OnSignal's parameter is used now); --sim, SIGUSR1: the
+  panel went on, the PNG written (320 x 240, "Not paired").
+
+Delivery 69 (on top of 68): THE GRAB WHERE fpcReader PUTS ITS GRABS (the
+owner 14:19: "This is different from how HyperPixel did it - that put the
+png in panel's folder"). Files: panel/uPanelUi.pas (PANEL_VERSION
+0.0.69), panel/bookpanel.lpr (a comment), panel/README.md, .gitignore,
+CLAUDE.md, common/uVersion.pas (69).
+- fpcReader 0.0.23's grab (read in its repository): logs/screen-
+  YYYYMMDD-HHNNSS.png beside the program, its uLog falling back to
+  $XDG_STATE_HOME (else ~/.local/state)/fpcreader. bookpanel now the
+  same: logs/ beside the program, else ~/.local/state/bookpanel/ (the
+  service runs /usr/local/bin/bookpanel, not the user's to write in); a
+  name a second, so grabs are kept; "bookpanel: grab: <file>" on stdout.
+  panel/logs/ in .gitignore.
+- SEEN HERE (x86-64, FPC 3.2.2): -B at -vewhn, the same lines as 68's;
+  --sim, SIGUSR1 twice: two PNGs in panel/logs/, the panel went on; the
+  program in a folder not the user's (as nobody): the PNG in
+  ~/.local/state/bookpanel/.
+
+Last number used: 69
