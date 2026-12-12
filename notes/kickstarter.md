@@ -504,6 +504,11 @@ it.
    frame in PSRAM, lwIP's buffers in the chip's RAM - what is left.
 3. THE SCREEN: smooth (no tearing, no stalls) while a book goes out; and
    touch still answered.
+4. DOWNLOADING WHILE PLAYING (notes/download-while-playing.md, the
+   owner 2026-12-12): a /slice playing while 1 MB blocks of the same book
+   (`/book` with offset and length) go out on a second connection - does
+   the audio stall? The firmware must interleave the two, not send one
+   after the other (that note's section 8).
 
 #### 14.7.3 How
 

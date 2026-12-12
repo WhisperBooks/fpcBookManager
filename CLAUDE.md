@@ -2040,4 +2040,40 @@ notes/code-review-20261211-02.md (new), README.md, CLAUDE.md.
   the Mac's --install-service (sudo -u for the log: compiled, not run);
   the Pi (aarch64, and 32-bit).
 
-Last number used: 65
+Delivery 66 (on top of e89fb3a "code reviuew fixed 2"): DOWNLOADING
+WHILE PLAYING - notes only. Files: notes/download-while-playing.md (new),
+notes/kickstarter.md (14.7.2, a fourth question for the spike),
+README.md, CLAUDE.md, common/uVersion.pas (66). PANEL_VERSION stays
+0.0.65; no code changed.
+- The owner 2026-12-12 11:23: a slow server's book downloaded in blocks
+  while it plays, played from the reader's copy once there, a progress
+  line in the status bar, the same for caching a whole book; 11:27
+  "mainly for Pi Pico and Zero 2W", and a skip to a part not downloaded
+  goes back to streaming. "yes" to the write-up (11:27).
+- In short: bookmanagerd needs nothing (/book with offset and length IS a
+  block; /books has size and modified; each call stands alone, so a skip
+  is no switch on the server). The reader puts ONE loader in front of
+  its player: bytes in the copy from the copy, else fetched and written
+  into it - a byte streamed is a byte downloaded, and "back to
+  streaming" is the loader finding bytes missing. The downloader: the
+  player first (paused under 30 s in hand), 1 MB blocks, from the
+  playhead in reading order, started again from a skip's place; the copy
+  kept by server id + path + size + modified and checked whole by the
+  zip's CRC32s. A Pico's firmware must interleave two transfers to one
+  reader (kickstarter 14.7.2 question 4). Optional, not built:
+  X-Link-Modified on /book. Section 9 is the text for epubunum's
+  Link-protocol.md (another repository: not changed here).
+- Said there, not checked: tvOS keeps no lasting storage for an app (a
+  whole book there is a cache); the hooks (AVAssetResourceLoader, Media3
+  DataSource) are named, not tried; the Zero 2 W's serving speed and the
+  owner's books' bitrate are not known.
+- The second Zero 2 W with the Display HAT Mini arrived 2026-12-12. Its
+  bring-up was given in the chat (64-bit Lite; SPI and the groups; the
+  server and the panel built; the first line of ./bookpanel names the
+  display; --display hat if the tearing look fails; --flip on). The HAT's
+  pins in uPanelHw were checked against pinout.xyz's Display HAT Mini
+  page: buttons 5 6 16 24, LED 17 27 22, D/C 9, backlight 13, TE 25, CS
+  GPIO 7 (CE1, so /dev/spidev0.1) - all as the code has them. Nothing
+  seen on it yet.
+
+Last number used: 66
