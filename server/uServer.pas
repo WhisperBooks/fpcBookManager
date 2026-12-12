@@ -315,13 +315,21 @@ type
     FLength: Int64;
     { The place in the window. }
     FPos: Int64;
+    { What a timed answer is logged as ('' = not timed), when it began, the
+      furthest place read (delivery 71). }
+    FTimedAs: string;
+    FBegan: QWord;
+    FFurthest: Int64;
   protected
     { The window's length. }
     function GetSize: Int64; override;
   public
     { A window on AFile, which is freed with it. }
     constructor Create(AFile: TFileStream; AStart, ALength: Int64);
-    { Closes the file. }
+    { Its sending logged when it is freed (the answer sent, or the
+      connection gone): AWhat, how much, how long, how fast. }
+    procedure TimeAs(const AWhat: string);
+    { Closes the file (and logs a timed answer). }
     destructor Destroy; override;
     { Reads within the window. }
     function Read(var Buffer; Count: Longint): Longint; override;
@@ -373,8 +381,33 @@ begin
   FPos := 0;
 end;
 
-destructor TWindowStream.Destroy;
+procedure TWindowStream.TimeAs(const AWhat: string);
 begin
+  FTimedAs := AWhat;
+  FBegan := GetTickCount64;
+end;
+
+destructor TWindowStream.Destroy;
+var
+  Ms: QWord;
+  Mb, Rate: Double;
+begin
+  // the owner 2026-12-12 14:42, to time a download from the Zero: the
+  // stream is freed by fphttpserver once its last byte is written to the
+  // socket (or the connection broke) - near enough the transfer's end
+  if FTimedAs <> '' then
+  begin
+    Ms := GetTickCount64 - FBegan;
+    if Ms = 0 then
+      Ms := 1;
+    Mb := FFurthest / (1024 * 1024);
+    Rate := Mb / (Ms / 1000);
+    if FFurthest >= FLength then
+      Log('%s - %.1f MB in %.1f s, %.2f MB/s (%.1f Mbit/s)', [FTimedAs, Mb, Ms / 1000, Rate, Rate * 8.388608])
+    else
+      Log('%s - stopped after %.1f of %.1f MB, %.1f s, %.2f MB/s', [FTimedAs, Mb, FLength / (1024 * 1024),
+        Ms / 1000, Rate]);
+  end;
   FFile.Free;
   inherited Destroy;
 end;
@@ -395,6 +428,8 @@ begin
   Result := FFile.Read(Buffer, Count);
   if Result > 0 then
     Inc(FPos, Result);
+  if FPos > FFurthest then
+    FFurthest := FPos;
 end;
 
 function TWindowStream.Write(const Buffer; Count: Longint): Longint;
@@ -1624,9 +1659,10 @@ end;
 
 procedure TBookServer.DoBook(const ACall: TCall; AResponse: TFPHTTPConnectionResponse);
 var
-  Path, Full: string;
+  Path, Full, Whom: string;
   Offset, Wanted, Size, Count: Int64;
   F: TFileStream;
+  W: TWindowStream;
 begin
   Path := QueryValue(ACall.Query, 'path');
   Offset := StrToInt64Def(QueryValue(ACall.Query, 'offset'), 0);
@@ -1649,9 +1685,19 @@ begin
   end
   else
   begin
-    // the book from there to its end
+    // the book from there to its end - a download, timed in the log
+    // (delivery 71; a block of a streamed book is not: there are many)
     Count := Size - Offset;
-    SendStream(AResponse, 200, 'application/epub+zip', TWindowStream.Create(F, Offset, Count), Count);
+    W := TWindowStream.Create(F, Offset, Count);
+    Whom := ACall.ClientName;
+    if Whom = '' then
+      Whom := ACall.From;
+    if Offset > 0 then
+      W.TimeAs(Format('book: %s to %s (from %.1f MB)', [Tidy(ExtractFileName(Full)), Whom,
+        Offset / (1024 * 1024)]))
+    else
+      W.TimeAs(Format('book: %s to %s', [Tidy(ExtractFileName(Full)), Whom]));
+    SendStream(AResponse, 200, 'application/epub+zip', W, Count);
   end;
   AResponse.SetCustomHeader('X-Link-Size', IntToStr(Size));
   AResponse.SetCustomHeader('X-Link-Offset', IntToStr(Offset));

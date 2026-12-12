@@ -293,7 +293,7 @@ begin
   begin
     ASettings.SetClaimed(False);
     Log('link site: not activated. Make a key at %s ("Make a key") and start once with --activate KEY ' +
-      '(or join from bookpanel: Server, Link site)', [LINK_SITE_URL]);
+      '(or join from bookpanel: Link site, on its start)', [LINK_SITE_URL]);
     Exit;
   end;
   Was := ASettings.Claimed;

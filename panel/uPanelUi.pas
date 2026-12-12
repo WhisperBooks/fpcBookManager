@@ -21,7 +21,7 @@ uses
 
 const
   { The panel's version: the build of the repository it came with. }
-  PANEL_VERSION = '0.0.69';
+  PANEL_VERSION = '0.0.70';
 
 type
   TPanel = class;
@@ -142,6 +142,8 @@ type
     { Screens taken off, freed at the next turn of the loop (a screen's own
       Press may take it off). }
     FDead: TObjectList;
+    { Whether OfferSite has looked (once a run). }
+    FSiteOffered: Boolean;
     FToastText: string;
     FToastColour: TRgb;
     FToastUntil, FGreenUntil: Double;
@@ -174,6 +176,9 @@ type
     procedure DropTop(AClass: TClass);
     { The status line's words for a state not fresh ('' = it is). }
     function StaleText: string;
+    { At the first state of the run: the Link site screen over the start
+      when the server is in no account (delivery 70). }
+    procedure OfferSite;
     procedure CheckCode;
     procedure ReadButtons;
     procedure DoRole(ARole: TRole);
@@ -1736,6 +1741,10 @@ begin
     if APanel.Top <> Self then
       Exit;
     APanel.Pop;
+    // and the Link site screen under it (delivery 70): the start, which
+    // says "joined" now
+    if APanel.Top is TSiteScreen then
+      APanel.Pop;
     APanel.Toast('Joined the account', C_GREEN);
     APanel.FlashGreen;
     Exit;
@@ -2016,7 +2025,7 @@ end;
 
 type
   { What a row of the start is. }
-  THomeKey = (hkCode, hkReaders, hkPaired, hkLibrary, hkCodePairing, hkServer, hkLog);
+  THomeKey = (hkCode, hkSite, hkReaders, hkPaired, hkLibrary, hkCodePairing, hkServer, hkLog);
   { The rows' keys. }
   THomeKeys = array of THomeKey;
 
@@ -2035,23 +2044,38 @@ type
 function THomeScreen.Keys(APanel: TPanel): THomeKeys;
 var
   N: Integer;
+  Site: TJSONObject;
+  Joined: Boolean;
+
+  { K added at the end. }
+  procedure Add(K: THomeKey);
+  begin
+    SetLength(Result, N + 1);
+    Result[N] := K;
+    Inc(N);
+  end;
+
 begin
   Result := nil;
   N := 0;
+  Site := JObj(APanel.Status, 'site');
+  Joined := JBool(Site, 'claimed', False);
   if JObj(APanel.Status, 'pairing') <> nil then
-  begin
-    SetLength(Result, 1);
-    Result[0] := hkCode;
-    N := 1;
-  end;
-  SetLength(Result, N + 6);
-  Result[N] := hkPaired;
-  Result[N + 1] := hkLibrary;
-  Result[N + 2] := hkCodePairing;
-  Result[N + 3] := hkServer;
-  Result[N + 4] := hkLog;
+    Add(hkCode);
+  // the link site: first while the server is in no account (the owner
+  // 2026-12-12 14:36 - it was two screens down, under Server: "an
+  // emmensly stupid place to put it"), after Server once it is
+  if (Site <> nil) and not Joined then
+    Add(hkSite);
+  Add(hkPaired);
+  Add(hkLibrary);
+  Add(hkCodePairing);
+  Add(hkServer);
+  if (Site <> nil) and Joined then
+    Add(hkSite);
+  Add(hkLog);
   // seldom used (only while a reader's link panel is open): last (the owner, build 58)
-  Result[N + 5] := hkReaders;
+  Add(hkReaders);
 end;
 
 function THomeScreen.Rows(APanel: TPanel): TRows;
@@ -2103,6 +2127,11 @@ begin
           AddRow(Result, Row_('Pairing by the code', CP, Colour, 'codepairing'));
         end;
       hkServer: AddRow(Result, Row_('Server', JStr(S, 'version'), C_DIM, 'server'));
+      hkSite:
+        if JBool(JObj(S, 'site'), 'claimed', False) then
+          AddRow(Result, Row_('Link site', 'joined', C_GREEN, 'site'))
+        else
+          AddRow(Result, Row_('Link site - join', 'none', C_AMBER, 'site'));
       hkLog: AddRow(Result, Row_('Log', '', C_DIM, 'log'));
     end;
 end;
@@ -2139,6 +2168,7 @@ begin
     hkPaired: APanel.Push(TPairedScreen.Create);
     hkLibrary: APanel.Push(TLibraryScreen.Create);
     hkServer: APanel.Push(TServerScreen.Create);
+    hkSite: APanel.Push(TSiteScreen.Create);
     hkLog: APanel.Push(TLogScreen.Create(APanel.NewSerial));
     hkCodePairing:
       begin
@@ -2593,6 +2623,7 @@ begin
     NotPaired := False;
     DropOffline;
   end;
+  OfferSite;
   CheckCode;
   Copy_ := TFPList.Create;
   try
@@ -2603,6 +2634,32 @@ begin
     Copy_.Free;
   end;
   Dirty := True;
+end;
+
+procedure TPanel.OfferSite;
+var
+  Site: TJSONObject;
+begin
+  // the first state of this run that says where the server stands: in no
+  // account, the Link site screen (Join) comes up over the start - the
+  // first thing seen (the owner 2026-12-12 14:36). Once a run: Back from it
+  // is not undone by the next state, and a Leave made here is not followed
+  // by the screen pushed again. A code waiting goes over it (CheckCode,
+  // after this).
+  if FSiteOffered then
+    Exit;
+  Site := JObj(Status, 'site');
+  if Site = nil then
+    Exit;
+  FSiteOffered := True;
+  if not JBool(Site, 'claimed', False) and (Top is THomeScreen) then
+  begin
+    // the start's choice on its Link site row, for Back from the screen
+    // (it was on the row first before the state came: Paired devices)
+    THomeScreen(Top).FSelKey := 'site';
+    THomeScreen(Top).Sel := 0;
+    Push(TSiteScreen.Create);
+  end;
 end;
 
 procedure TPanel.CheckCode;

@@ -27,14 +27,21 @@ can:
   ended from here.
 - **Library** - the books, the folders and their free space; **Rescan**.
 - **Pairing by the code** - on or off.
-- **Server** - its names, version, address, time up, the link site.
-  **Link site** (build 59): in an account or not. **Join** shows a code
+- **Link site** - the server in an account at link.epubunum.com or not.
+  **While it is in none, this screen is the first one seen** (build 70):
+  it comes up over the start at the first state of each run, and the
+  start has it as its first row, "Link site - join", in amber (after
+  Server, "joined", once it is in one; before build 70 it was only under
+  Server). Back from it: the start, on that row. **Join** shows a code
   from the site, big, with its QR code and the minutes left: sign in at
   link.epubunum.com on a phone or computer and type it (or scan the QR
-  code); the panel asks the site every few seconds and closes the code by
-  itself when the server is in the account ("Joined the account").
-  **Leave** (asked first) takes it out - pairings made stay. No key to
-  type, and nothing on the server's command line.
+  code); the panel asks the site every few seconds and closes the code
+  by itself when the server is in the account ("Joined the account", the
+  start again). **Leave** (asked first) takes it out - pairings made
+  stay. No key to type, and nothing on the server's command line. (Build
+  59.)
+- **Server** - its names, version, address, time up, the link site;
+  **Link site** from there too.
 - **Log** - the server's log, following as it grows.
 - **Readers asking to pair** (last: seldom used) - the readers whose link
   panel ("Get books from BookManager") is open right now, NOT every
@@ -290,7 +297,7 @@ than 12 s old for any other reason (a call to the link site still on its
 way), the status line says "no answer for N s".
 
 A pairing code shown in a state that is not fresh no longer keeps the
-screen awake. The join code's minutes (Server, Link site, Join) are drawn
+screen awake. The join code's minutes (Link site, Join) are drawn
 as they pass, not only when the state comes. Its checks give up after
 8 s (the calls go one at a time, and the state waited behind a check of
 a site that was slow - up to 30 s); after one that did not work the next

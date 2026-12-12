@@ -2144,4 +2144,72 @@ CLAUDE.md, common/uVersion.pas (69).
   program in a folder not the user's (as nobody): the PNG in
   ~/.local/state/bookpanel/.
 
-Last number used: 69
+Delivery 70 (on top of 69 - 609fe9e "HAT Grab" is 66 - 69, checked
+file by file against GitHub at 14:26): THE LINK SITE FIRST. Files:
+panel/uPanelUi.pas (PANEL_VERSION 0.0.70), panel/README.md,
+server/uActivate.pas (its log line's words), CLAUDE.md,
+common/uVersion.pas (70).
+- SEEN (the owner, 14:24, a grab of 69 - THE GRAB WORKS on the HAT):
+  the start of "ZeroHat", server 0.0.66, 2 books, 192.168.1.176:47821.
+  14:26 "There's no Join"; told: Server, then Link site, then Join. 14:36:
+  "That's an emmensly stupid place to put it - if bookmanagerd is running
+  and unlinked then that screen should be the first thing the user sees".
+- Now: OfferSite, at the first state of each run that has "site": in no
+  account, the Link site screen is pushed over the start (a code waiting
+  goes over it: CheckCode after), the start's choice set to its Link site
+  row for Back. Once a run (FSiteOffered): Back is not undone by the next
+  state; a Leave does not bring it back. The start has a row hkSite -
+  FIRST, "Link site - join" / none (amber), while in no account; after
+  Server, "joined" (green), once in one. A join done pops the Join screen
+  AND the Link site screen under it: the start, with the toast. The
+  server's "not activated" log line points at the panel's start, not
+  "Server, Link site".
+- SEEN HERE (x86-64, FPC 3.2.2): both -B, no new messages (the panel's
+  as 69's); bookmanagerd --server with a fresh settings folder and
+  bookpanel --sim on the same machine: the first screen the Link site
+  (none, Join); Back: the start, "Link site - join" chosen; X, X: THE
+  REAL link.epubunum.com GAVE A CODE (from this workspace - the server
+  logged "a code was asked for ... good for 10 minutes"; the QR and the
+  code shown); not typed here (a throwaway server).
+- SEEN (the owner, 14:39, by 59's way - Server, Link site, Join - on the
+  Zero with the HAT): "On the bright side it links without any issues" -
+  59'S JOIN WORKS AGAINST THE REAL link.epubunum.com (the code, the claim
+  on the site, the panel's checks, "Joined"). OpenSSL on that Zero: no
+  trouble said (libssl-dev was in the bring-up's apt line).
+
+Delivery 71 (on top of 70): A DOWNLOAD TIMED IN THE SERVER'S LOG (the
+owner 14:42: "We want to time a download - will it get logged or do I
+just time it manually?" - it was not logged). Files: server/uServer.pas,
+CLAUDE.md, common/uVersion.pas (71). Panel and admin/ unchanged.
+- A whole /book (no length - from an offset to the end) is a
+  TWindowStream with TimeAs: when fphttpserver frees it (its last byte
+  written to the socket, or the connection gone) one line: "book: <file>
+  to <client> - N MB in S s, R MB/s (M Mbit/s)", or "- stopped after X of
+  Y MB, S s, R MB/s". (from N MB) when it began at an offset. A block of
+  a streamed book (with length) and /slice are NOT logged - many of them.
+  The bytes counted are those read from the file: on a stop, up to the
+  socket's buffers more than the reader got (seen: 26.9 MB "sent" to a
+  curl that had about 20).
+- SEEN HERE (x86-64, FPC 3.2.2): -B, no messages; a 200 MB test EPUB by
+  curl with the command line's local token from 127.0.0.1: unlimited
+  (0.1 s), limited to 20 MB/s from 100 MB (the log 4.6 s, curl 4.73 s),
+  a curl killed after 2 s ("stopped after"), a 1 MB block (no line).
+- NOT KNOWN: which readers download by a whole /book and which by blocks
+  (a reader that fetches blocks leaves no line) - the first Zero timing
+  will say.
+
+Delivery 72 (on top of 71): THE ZERO 2 W TIMED - notes only. Files:
+notes/download-while-playing.md, CLAUDE.md, common/uVersion.pas (72).
+- SEEN (the owner, 14:45 - 14:53, timed by hand): an 842 MB book, a
+  plain download, bookmanagerd 69 on the second Zero (the HAT's) to the
+  SHIELD TV, "player 756": 14:43:02 - 14:48:43, 341 s, 2.47 MB/s (2.59
+  if MiB), about 20 Mbit/s. In the note's section 1 table; its open
+  question about the Zero's speed taken off. The server was 69: no log
+  line (71's), so whether the SHIELD's reader fetches a whole /book or
+  blocks is still not known. Whether the panel's screen was on: not said.
+- He asked which player and server download-while-playing needs: told
+  none yet - a proposal (66); bookmanagerd needs nothing new, every reader
+  needs the work, in its own repository. "No rush - as you say it's a
+  proposal."
+
+Last number used: 72

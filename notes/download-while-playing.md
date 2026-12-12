@@ -22,7 +22,15 @@ SHIELD, Fire TV, phones) are faster than either.
 |---|---|---|
 | Pico W | about 1 MB/s (kickstarter.md 14.4, an Arduino test) | about 8 min |
 | Presto (RM2) | 1 - 2 MB/s expected (14.7.4) | 4 - 8 min |
-| Zero 2 W | NOT MEASURED - time a book on the second Zero (2.4 GHz only) | ? |
+| Zero 2 W | 2.5 MB/s, about 20 Mbit/s - MEASURED (below) | about 3.5 min |
+
+THE ZERO 2 W, MEASURED (the owner, 2026-12-12): an 842 MB book, a plain
+download (nothing playing), from bookmanagerd build 69 on the second
+Zero (the Display HAT Mini's, 2.4 GHz WiFi) to the NVIDIA SHIELD TV
+(player 756): 14:43:02 to 14:48:43 by the clock - 341 s, 2.47 MB/s
+(842 MB taken as decimal; 2.59 MB/s if MiB), about 20 Mbit/s. About
+twice a Pico W. Build 71 logs such a download itself ("book: ... MB in
+... s"), when the reader fetches the whole book in one /book.
 
 An audiobook's stream is small beside that: 64 - 128 kbps AAC is
 8 - 16 KB/s, 29 - 58 MB an hour - about 1 % of a Pico's link. (The
@@ -174,8 +182,6 @@ same book go out on a second connection - does the audio stall?
 - Which reader first. (The Boox is the reader the Pico spike names,
   14.7.3.)
 - The bitrate of the owner's books (1).
-- The Zero 2 W's speed serving a book (1) - the second Zero can be timed
-  today.
 - Whether the Delphi BookManager answers `/book` with offset and length
   as this server does (the protocol has it; not checked here).
 - X-Link-Modified: wanted or not (2).
