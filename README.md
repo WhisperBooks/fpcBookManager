@@ -10,7 +10,7 @@ manage it from another computer.
 | `admin/` | `BookManagerAdmin` - its window, on another computer. Lazarus (LCL). |
 | `common/` | what both use: the link's constants, the link site, sockets. |
 | `panel/` | `bookpanel` - the server's own screen and four buttons: a Raspberry Pi (Zero 2 W) with Pimoroni's Display HAT Mini or HyperPixel 4 (touch) - or a window on a desktop. Free Pascal. |
-| `notes/` | `Admin-protocol.md` - the calls the admin program makes; `code-review-2026-12-11.md` - the panel's code review and what delivery 64 changed; `code-review-20261211-02.md` - the review of all of it and what delivery 65 changed; `download-while-playing.md` - a book downloaded in blocks while it plays, for a slow server (a Pico, a Zero 2 W) - a proposal, nothing built. |
+| `notes/` | `Admin-protocol.md` - the calls the admin program makes; `code-review-2026-12-11.md` - the panel's code review and what delivery 64 changed; `code-review-20261211-02.md` - the review of all of it and what delivery 65 changed; `download-while-playing.md` - a book downloaded in blocks while it plays, for a slow server (a Pico, a Zero 2 W) - a proposal, nothing built; `books-not-whole.md` - a book still being copied into a book folder, or left there by a copy that failed, is listed and served as a book (seen 2026-12-12): what happened, which ways of copying are safe today, and two proposals - nothing built. |
 
 The server speaks **the link** of [epubunum](https://github.com/WhisperBooks/Epubunum)
 (`notes/Link-protocol.md` there): to a reader it is a BookManager. It is
@@ -203,6 +203,13 @@ Before build 29 this was done unasked.
 A book is an `.epub` in a book folder or one of its sub folders. A name
 that begins with a dot is left out, a file's or a folder's (build 29):
 the `._Title.epub` a Mac leaves on a USB drive, `.Trash-1000`.
+
+**A book is listed from its first byte.** Copied straight into a book
+folder (SFTP, a share, a stick) it is there as a book while it arrives,
+and stays there in part if the copy fails - a reader cannot open it.
+Until the server looks for itself (notes/books-not-whole.md): copy into
+a folder beside the book folder and `mv` the finished books in, or use
+rsync, which writes under a dot name until a file is whole.
 
 `--nick` is the name to change: readers show it, nothing depends on it.
 `--name` changes the server's own name, by which readers other than
@@ -412,8 +419,15 @@ panel/README.md has the rest; the server is unchanged.
   taken (build 65: 5 did, and the sixth of a burst waited a second).
 - The reader that asks the server for a code (the protocol's 6a - the
   Vega reader): it asked, and the code was found in the admin program;
-  whether it then listed and played is not said. `/taken`, `/space`,
-  `/bye`: no reader has called them.
+  whether it then listed and played is not said. SEEN with another
+  reader of 6a (2026-12-12, ReaderWebOS's probe on an LG TV, the server
+  build 66 on a Zero 2 W): the code shown on bookpanel's screen, typed
+  on the TV, paired; link 2 proved; books listed, read and played
+  (notes/books-not-whole.md 9). `/taken`, `/space`, `/bye`: no reader
+  has called them.
+- WHY A COPY OF BOOKS TO THE ZERO BY SFTP FAILED IN PART (2026-12-12),
+  and whether serving a reader meanwhile had a hand in it
+  (notes/books-not-whole.md 6).
 - Two BookManagers on one computer: an Apple device announces itself
   straight to the address, and Windows hands such a packet to one listener
   on UDP 47820 only.

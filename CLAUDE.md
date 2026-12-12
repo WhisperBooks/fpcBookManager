@@ -2212,4 +2212,89 @@ notes/download-while-playing.md, CLAUDE.md, common/uVersion.pas (72).
   needs the work, in its own repository. "No rush - as you say it's a
   proposal."
 
-Last number used: 72
+Delivery 73 (on top of 72): BOOKS THAT ARE NOT WHOLE - notes only.
+Files: notes/books-not-whole.md (new), notes/download-while-playing.md
+(the books' bitrate), README.md, CLAUDE.md, common/uVersion.pas (73).
+PANEL_VERSION stays 0.0.70; no code changed.
+- The owner 2026-12-12 20:03: "Make notes in these discoveries for
+  fpcBookManager"; 20:01: "that's an important consideration for uploads
+  to a server". Written from the session that began ReaderWebOS (the LG
+  TV's reader - its own repository and CLAUDE.md).
+- WHAT WAS SEEN: he copied seven books to the second Zero (the HAT's,
+  build 66) by SFTP (FileZilla Pro) from about 18:20; "a couple" failed
+  and their parts stayed in the book folder under the books' names; the
+  LG probe met one at 19:29, listed at 414 MB of about 1.17 GB, its end
+  no ZIP's ("not a ZIP"). uLibrary lists every .epub by name at the
+  size it has and never opens one: A BOOK STILL ARRIVING, AND ONE LEFT
+  BY A FAILED COPY, ARE LISTED AND SERVED. The Delphi server the same
+  (read: uLink's LinkIsBookFile).
+- THE NOTE: what happened; what the server does (read at 72); what a
+  reader meets; a table of the ways a book arrives and which are safe
+  today (rsync is: its dot name while a file arrives - seen here,
+  3.2.8; SFTP, scp, a share are not; a folder beside and `mv` is);
+  PROPOSAL A - the library leaves out a file whose end is no ZIP end
+  record (one 64 KiB read a new or changed file, kept by path + size +
+  modified; MayGet the same; a log line, "M not whole" for the admin
+  program and the panel); section 6 - serving while receiving, NOT
+  KNOWN (the TV was very probably streaming from the Zero through the
+  copy; nothing shows it broke it; how to find out); proposal B - what
+  it adds to the upload receiver (kickstarter.md 5.2); the text for
+  epubunum's Link-protocol 7; and section 9, what else that day showed
+  of this server.
+- SEEN THAT DAY, OF THIS SERVER (the note's 9; README's "Not yet known"
+  has the first): 6a END TO END - a reader asked build 66 for a code,
+  BOOKPANEL SHOWED IT on the Display HAT Mini, typed on the TV, paired,
+  link 2 proved, /books, /book and /slice signed and played; a web
+  reader on that LG TV needs NO CORS from bookmanagerd (builds 46, 50,
+  66 as they are); times from the Zero.
+- README: "Running the server" says a book is listed from its first
+  byte and how to copy safely meanwhile; the notes' row; "Not yet
+  known" gains why the copy failed.
+- NOT KNOWN: why the transfers failed (FileZilla's words not sent, the
+  card's space not looked at); the second copy's outcome (he began it
+  19:59, with the leftovers still listed); what the other readers do
+  with such a book.
+- ASKED, not answered: proposal A as a delivery of its own (with or
+  without the admin program's and the panel's count)? The same in the
+  Delphi BookManager?
+- SEEN HERE: the server -B on x86-64 Linux, no message; linktest "all
+  right" (only the build number changed in code).
+
+Delivery 74 (on top of 73): THE BOOKS AS ONE VOLUME A PC SEES - notes
+only. Files: notes/kickstarter.md (5.5 new; a line each in 6, 12.6,
+13.4; sources), CLAUDE.md, common/uVersion.pas (74). PANEL_VERSION
+stays 0.0.70; no code changed.
+- The owner 2026-12-12 20:23 - 20:34 (his words are in 5.5): the box's
+  card with a read-only system and an exFAT partition as the books
+  folder, loaded on any PC; in an image of our own the system hidden,
+  only the exFAT seen, so that a user may even format what he sees; "It's
+  only necessary to guard from newbie mistakes" - a whole-card formatter
+  is for the instructions. 22:05 "OK" to writing it into this note.
+- 5.5: why it is wanted (the Zero's 2.5 MB/s; a carried book is whole);
+  the line drawn; the card's four kinds of partition (boot FAT - must
+  not show; system; a small journaled STATE partition for the settings,
+  whose tokens must never lie on a volume a PC reads; BOOKS exFAT, the
+  one drive seen) - the books mounted read-only while only a PC writes
+  them, made at the first start, found by partition number (a Format
+  makes label and id anew), a volume the box cannot read said on the
+  panel with an offer to make it exFAT; THE EXPERIMENT that must come
+  first (does any layout hide the Zero's boot FAT from Windows and
+  macOS and still boot: MBR hidden types, GPT with EFI System or
+  Microsoft's hidden / no-drive-letter attributes, the books partition
+  first); and if none does - the box as a USB drive (the Zero's port as
+  a device, Linux's mass storage gadget: the PC sees the books volume
+  and nothing else exists for it), a USB stick, the Pico model.
+- READ for it (the note's Sources): Raspberry Pi's boot folder page and
+  OTG paper, Microsoft's GPT attributes, the kernel's mass storage
+  gadget page; a community report for the Zero 2 W's ROM. NOT KNOWN,
+  each said so in 5.5: whether the Zero 2 W's ROM reads a GPT or minds
+  a partition's type or place; what Windows 11 and macOS show of such a
+  card and offer at Format; whether exFAT can be grown in place; the
+  default view of a Mac's Disk Utility. Nothing was tried: there is no
+  Zero, no card and no Windows or Mac here.
+- OFFERED in the chat and in 5.5, not decided: the gadget way beside or
+  instead of the carried card; where uploads (5.2) land.
+- SEEN HERE: the server -B on x86-64 Linux, no message; linktest "all
+  right" (only the build number changed in code).
+
+Last number used: 74

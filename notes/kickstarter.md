@@ -181,6 +181,107 @@ sending books to a server - and the same feature in Creator.
   each. 2.4 GHz WiFi on a Zero moves a few MB/s at best, so a book can
   take minutes. Resuming a broken upload is not in the protocol today.
 
+### 5.5 Books carried in: one volume a PC sees (the owner, 2026-12-12)
+
+The owner, 20:23: "One proposal was a read only file system with
+partitions ... A partition could be e.g. exFat and that would be the
+books folder. A user could then load their books on any pc." 20:28: "if
+we roll-our-own image then the system volume could be hidden with only
+the exFat visible. The user could then even format a drive without
+issues seeing only the montable part". 20:34: "It's only necessary to
+guard from newbie mistakes. If you know what SD Card Association's
+Formatter is you should know what to expect (it can be mentioned in
+instructions anyway) If thre user only sees what we want them to see
+and they're safe to format it that's good anough"
+
+WHY IT IS WANTED, beside 5.2's upload: the Zero's WiFi moves about 2.5
+MB/s (download-while-playing.md 1) - a 1.2 GB book is 8 minutes, a
+library of a hundred an afternoon and a night; and a book copied on a
+PC and carried over is WHOLE when the server first sees it
+(books-not-whole.md: the same day's failed SFTP).
+
+THE LINE DRAWN (the owner's): the image guards against the ordinary
+mistake - what a newcomer sees and may format is the books volume, and
+formatting it harms nothing else. A tool that takes the whole card (the
+SD Association's formatter, a disk utility with the DEVICE chosen, a
+camera) wipes the box, and the instructions say so in one line: "use
+the computer's own Format on the drive you see".
+
+THE CARD, then:
+
+| Partition | What | A PC |
+|---|---|---|
+| boot | FAT - the Zero has no boot EEPROM: its ROM wants bootcode.bin and the firmware on a FAT file system of the card | MUST NOT SHOW - the experiment below |
+| system (two, with A/B updates - 8) | read-only (6) | not mounted: no PC reads its file system |
+| state | small, writable, journaled: bookmanagerd's settings (the tokens - never on a volume a PC reads, and exFAT has no owners or modes), the panel's, the logs kept | not mounted |
+| BOOKS | exFAT (files past 4 GB; Windows, macOS and Linux all write it), all the rest of the card | THE ONE DRIVE SEEN |
+
+- Mounted READ-ONLY by the box while only a PC writes it: exFAT has no
+  journal, and what is never written here cannot be broken by the power
+  being pulled here. If 5.2's uploads also land on it, it is mounted for
+  writing while one runs and checked at the start (exfatprogs' fsck) -
+  or uploads get a second, journaled book folder on the state side: to
+  decide with 5.2.
+- MADE AT THE FIRST START to fill whatever card is in the box (no tool
+  is known to grow an exFAT volume in place - to check), not shipped in
+  the image.
+- FOUND BY ITS PLACE ON THE CARD (its partition number), never by its
+  label or the file system's id: a Format on a PC makes both anew.
+- What comes back after a Format may be another file system than exFAT
+  (what Windows and macOS offer first for such a volume: to see in the
+  experiment). One the box reads is served; one it does not: the panel
+  says "The books drive cannot be read here" and offers to make it exFAT
+  again (asked twice - it empties it).
+- A card pulled before the PC has finished leaves part of a book:
+  books-not-whole.md's proposal A is the net under this too.
+- macOS leaves its dot files (`._Name.epub`, `.Spotlight-V100`,
+  `.fseventsd`) and Windows a `System Volume Information` folder: the
+  dot rule (build 29) passes the first, the second holds no .epub.
+
+THE EXPERIMENT (a spare card, Raspberry Pi OS Lite, a Zero 2 W, a
+Windows PC and a Mac - nothing here is to be trusted before it):
+
+1. As Pi OS makes the card (an MBR: boot FAT, root ext4) with an exFAT
+   partition added: what do Windows 11's Explorer and the Mac's Finder
+   show - the boot volume, the exFAT, a question to format anything?
+   This is the mistake to be designed away, seen once.
+2. HIDING THE BOOT PARTITION - candidates, each tried for "the Zero
+   still boots" AND "neither PC shows it":
+   a. MBR, the boot FAT given a type a PC passes over (the "hidden FAT"
+      types): does the ROM go by the type or by finding FAT?
+   b. GPT, the boot FAT typed EFI System, or a basic data partition
+      with Microsoft's attributes "hidden" (bit 62: "hidden and will
+      not be mounted") and "no drive letter" (bit 63) - which Microsoft
+      defines for the basic data type only; the books volume a plain
+      basic data partition; the others Linux's own type. DOES THE ZERO
+      2 W's ROM READ A GPT AT ALL? If not: a hybrid MBR for the ROM
+      with the GPT for the PCs - only if both PCs then go by the GPT.
+   c. The books volume as the card's FIRST partition (an older Windows
+      mounts only the first of a removable card - as remembered, to
+      check): does the ROM find a boot FAT that is not the first?
+3. With the layout that passes: Format the one drive seen, on Windows
+   and on the Mac, each with what it offers first - the Zero still
+   boots, the box finds the volume by its place, serves from it or says
+   it cannot read it.
+4. What a Mac's Disk Utility shows a newcomer (its volumes-only view is
+   the default, as remembered): can the DEVICE be erased by mistake
+   from there?
+
+IF NO LAYOUT HIDES THE BOOT PARTITION and still boots, the same end by
+another way - the system card stays in the box:
+- THE BOX AS A USB DRIVE: the Zero's USB port is its SoC's own
+  controller and can be a device (Raspberry Pi's "Using OTG mode on
+  Raspberry Pi SBCs"); Linux's mass storage gadget gives a PC ONE disk
+  backed by a file or a partition. Plugged into a PC the box shows the
+  books volume and nothing else exists for that PC - whatever it does,
+  even to the whole "disk", stays inside it. Serving stops while it is
+  plugged in (two writers of one volume is how it is destroyed): the
+  panel says "Connected to a computer". The PC's port powers the Zero.
+- A USB STICK as the books folder (6 has it): the user's own, exFAT as
+  bought; the Zero's one port and an adapter.
+- THE PICO MODEL (14) has it for nothing: its firmware is in flash, the
+  whole card is the books.
+
 ## 6. Storage and power
 
 What kills consumer Pi boxes most: SD cards corrupted by the power being
@@ -191,7 +292,9 @@ pulled, and worn out by writing.
   file and are renamed (a pull at the wrong moment keeps the old file).
 - Books and settings on a partition of their own, made to fill the card
   at the first start - or on a USB drive (the Zero has one USB port, OTG
-  through an adapter).
+  through an adapter). 5.5 (2026-12-12): books and settings APART - the
+  books an exFAT volume a PC can take, the settings where no PC reads
+  them.
 - Cards made for endurance, and a size that holds a real library:
   read-along books are large (5.4).
 - A power supply that is good and certified (micro USB on the Zero 2 W).
@@ -342,7 +445,10 @@ them:
 4. Books only, or audio and covers too (5.2)?
 5. The sending program: a tab of the Delphi BookManager, or a program of
    its own? macOS too?
-6. Storage: the SD card only, or a USB drive?
+6. Storage: the SD card only, or a USB drive? And (5.5) the books as
+   the one volume a PC sees: by the card carried to the PC, by the box
+   plugged into it as a USB drive, or both? Uploads (5.2) onto that same
+   volume, or a second folder?
 7. The licence of this repository's software.
 8. Whose campaign: SB Components' or ours?
 9. A Pico model (14): later or never; and if later, which display - the
@@ -357,7 +463,8 @@ them:
 3. The first start: the hotspot, the portal, the panel's QR code, the
    reset.
 4. The image: rpi-image-gen, the overlay, the units, secrets made at the
-   first start.
+   first start. Before it: 5.5's experiment (which card layout hides
+   the boot partition and still boots) - an evening with a spare card.
 5. Updates (A/B), and the published support period and reporting address.
 6. A prototype in a case, filmed - then SB Components, then the campaign.
 
@@ -633,6 +740,21 @@ dark screen.
   (14.3), and 8's manufacturer question goes with it.
 
 ## Sources
+
+- The card's partitions (5.5): Raspberry Pi's boot folder page (the boot
+  files on the card's first partition, FAT, "can be read on Windows,
+  macOS, and Linux devices") - https://github.com/naushir/documentation/blob/master/configuration/boot_folder.md
+  (a copy of Raspberry Pi's documentation); the Zero 2 W has no boot
+  EEPROM and its ROM looks for a FAT file system (a community report,
+  NOT Raspberry Pi's): https://pi-a-day.pages.dev/site/pizero2-report.md;
+  Microsoft's GPT attributes (hidden, no drive letter - "used only with
+  the basic data partition type"):
+  https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-vds/559ba138-03c0-4d1d-8650-e531a78ea17c
+  and https://learn.microsoft.com/windows-hardware/manufacture/desktop/windows-and-gpt-faq;
+  Raspberry Pi's "Using OTG mode on Raspberry Pi SBCs" (the Zeros "the
+  most OTG-friendly"):
+  https://pip-assets.raspberrypi.com/categories/685-app-notes-guides-whitepapers/documents/RP-009276-WP-1-Using%20OTG%20mode%20on%20Raspberry%20Pi%20SBCs.pdf;
+  Linux's mass storage gadget: https://www.kernel.org/doc/html/latest/usb/mass-storage.html
 
 - Raspberry Pi Zero 2 W (production until at least January 2030):
   https://www.raspberrypi.com/products/raspberry-pi-zero-2-w/

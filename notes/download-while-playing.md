@@ -34,7 +34,9 @@ twice a Pico W. Build 71 logs such a download itself ("book: ... MB in
 
 An audiobook's stream is small beside that: 64 - 128 kbps AAC is
 8 - 16 KB/s, 29 - 58 MB an hour - about 1 % of a Pico's link. (The
-bitrate of the owner's own books is not known here: look at one.)
+owner's own .m4b books: 127 kbit/s, 16 KB/s, 57 MB an hour - two of
+them, by their size and length as an LG TV's player gave it,
+2026-12-12; books-not-whole.md 9.)
 
 ## 2. What the server has already
 
