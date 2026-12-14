@@ -2297,4 +2297,20 @@ stays 0.0.70; no code changed.
 - SEEN HERE: the server -B on x86-64 Linux, no message; linktest "all
   right" (only the build number changed in code).
 
-Last number used: 74
+Delivery 75 (on top of 74): THE PANEL'S POWER OFF - notes only:
+notes/panel-power-off.md (new), CLAUDE.md, common/uVersion.pas (75).
+PANEL_VERSION stays 0.0.70; no code changed.
+- WHY (the owner 2026-12-14, in a ReaderWebOS session): 21:39 "Panel
+  needs a Power Off option"; 21:51 the Presto comes tomorrow and "Can
+  you add to fpcBookManager's repo a note about this so I can do that on
+  another session instead".
+- THE NOTE: a Power off row last on the home screen, a confirming screen
+  (a local action - TConfirmScreen takes a server job), `sudo -n
+  systemctl poweroff`, one sudoers line by install.sh; not in a desktop
+  window; Restart asked, not answered. Also: "Pairing by the code" flips
+  on one OK (one of his Pis had it off that evening); the 403's words when
+  it is off ("has no screen and pairs through link.epubunum.com only")
+  are wrong for a Pi with a panel.
+- Nothing decided; no code.
+
+Last number used: 75
