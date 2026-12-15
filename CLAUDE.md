@@ -141,6 +141,11 @@ paths from the repository's root. Never commit or push.
 
 ## Session handover (2026-12-08, after delivery 48) - READ THIS FIRST
 
+LATEST (2026-12-15, delivery 76): the work owed here is in deliveries
+75 - 76 at the end of "Where things stand" - the panel's Power off,
+the one-press code pairing, the 403's words, and older items from the
+LG TV reader's session. Nothing has been built since delivery 74.
+
 One long session: Bonjour from the server on Linux, then bookmanagerd on
 macOS from nothing to a Mac mini serving with nobody logged in. The
 2026-12-02 handover below is the history before it; "Where things
@@ -2313,4 +2318,38 @@ PANEL_VERSION stays 0.0.70; no code changed.
   are wrong for a Pi with a panel.
 - Nothing decided; no code.
 
-Last number used: 75
+Delivery 76 (on top of 75): A HANDOVER FROM READERWEBOS'S SESSION -
+notes only: CLAUDE.md, common/uVersion.pas (76). PANEL_VERSION stays
+0.0.70; no code changed.
+- WHY: the owner 2026-12-15 08:48 (in a ReaderWebOS session): "write up
+  handovers so I can change session and sync all git repos".
+- THE LG TV READER 1.0.53 IS SUBMITTED TO LG's store (2026-12-15). It
+  pairs with bookmanagerd by the six-digit code (link 2), lists, reads by
+  /book and plays by /slice - NO SERVER CHANGE was needed for it. On the
+  screen a server is a "Private Server", never "BookManager".
+- FIRST HERE (delivery 75's notes/panel-power-off.md, all three from
+  2026-12-14): the panel's POWER OFF; "Pairing by the code" flipping on
+  ONE OK (a confirm, or a plainer "off"); the 403's words when code
+  pairing is off (server/uServer.pas DoPair and the second refusal near
+  line 1305 say "this BookManager has no screen and pairs through
+  link.epubunum.com only" - wrong for a Pi with a panel; wanted: "pairing
+  by code is switched off on this BookManager - turn on Pairing by the
+  code on its panel, Offer a 6-digit code in the admin program, or
+  bookmanagerd --code-pairing on"). The TV reader says it itself since
+  its zip 41.
+- ALSO OWED (from ReaderWebOS's notes, older): the Pi Zero once answered
+  a signed /book with 401 "not paired" while books were being copied onto
+  it, and was right a minute later (the settings read while being
+  written?); a reader's /pair to a server of build 50 left a code that
+  showed nowhere (the admin program refuses servers before 65 - it should
+  SAY so where the code would be); the admin program's "Find" only hears
+  announcements - it has no look by address, so the Windows machine never
+  finds the Mac (Epubunum zip 671's finding) - to offer there.
+- FOR A PRIVATE LIBRARY'S BOOKS (no server change): a book whose .m4b
+  carries a picture track (chapter pictures as video) never plays on LG
+  TVs (ReaderWebOS notes/webOS.md 9ae) - EpubBuilder's to strip
+  (Epubunum zip 807); a book with very long chapter files starts slowly
+  there (9af).
+- SEEN HERE: nothing built - notes only.
+
+Last number used: 76
