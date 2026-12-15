@@ -216,6 +216,11 @@ THE CARD, then:
 | state | small, writable, journaled: bookmanagerd's settings (the tokens - never on a volume a PC reads, and exFAT has no owners or modes), the panel's, the logs kept | not mounted |
 | BOOKS | exFAT (files past 4 GB; Windows, macOS and Linux all write it), all the rest of the card | THE ONE DRIVE SEEN |
 
+- THE LICENCE (2026-12-15, 14.8.4): exFAT on this box is the Linux
+  kernel's driver (exfatprogs to make and check it), which Microsoft
+  says is covered under the GPLv2 - the box's exFAT stands on that. Any
+  exFAT code of our own, or in a firmware (the Pico model), would need
+  Microsoft's licence: never.
 - Mounted READ-ONLY by the box while only a PC writes it: exFAT has no
   journal, and what is never written here cannot be broken by the power
   being pulled here. If 5.2's uploads also land on it, it is mounted for
@@ -754,6 +759,16 @@ well as one of these upstairs"; 13:34 two 128 GB SD cards come this
 evening, and the Presto any time now. So the spike has two boards, not
 one.
 
+CORRECTED 2026-12-15 16:32: the board on the ResTouch was a Pico Plus 2
+WITHOUT WiFi ("it's not a W") - what follows of "the Plus 2 W on the
+ResTouch" holds for a W board put on it (a Pico 2 WH comes 12-16; a Plus
+2 W, without headers, was timed on USB alone). THE FIRST NUMBERS, the same
+day (PicoPanel notes/spike.md 4): a Pico in C 1.5 - 1.6 MB/s by the
+router (the Presto 1.60, the Plus 2 W 1.45) - two-thirds of the Zero 2
+W's 2.47 in the same spot; MicroPython a third of C; a desk by a laptop
+and two monitors cut the bare board to a sixth. The spike goes on in
+PicoPanel.
+
 #### 14.8.1 The board (Waveshare's wiki page)
 
 | What | Pico GPIO |
@@ -831,9 +846,16 @@ one.
   own Format will not make FAT32 above 32 GB. FAT32's 4 GB file limit is
   no limit for books (the largest seen: 842 MB, download-while-playing.md
   1).
-- For a product: exFAT's licence to check before shipping it in a
-  firmware (Microsoft published the spec in 2019 for Linux; a firmware is
-  not Linux). Not for the spike.
+- ANSWERED (the owner 2026-12-15 14:36, from Wikipedia: Microsoft says
+  "a license is required in order to implement exFAT and use it in a
+  product or device"): Microsoft's licensing pages agree - exFAT is
+  "Microsoft-patented", licensed to over 100 companies (or through
+  SEGGER, Paragon, Tuxera); the free way is the Linux kernel's own
+  driver (kernel 5.7 on, "covered under the GPLv2 license"). A Pico
+  firmware is not Linux: NO exFAT IN IT - FAT32 only (PicoPanel's
+  CLAUDE.md). FAT32 takes a 128 GB card (FatFs formats it; Windows's own
+  Format does not above 32 GB); its 4 GB file limit is no limit for
+  books.
 - SDXC cards take SPI mode as well as SDIO.
 - One card each (ResTouch and Presto), the same books copied onto both
   from the Pi 5 (rsync - books-not-whole.md); or one card moved between

@@ -2397,4 +2397,29 @@ common/uVersion.pas (78). PANEL_VERSION stays 0.0.70; no code changed.
 - SEEN HERE: the server -B on x86-64 Linux and linktest (only the build
   number changed in code).
 
-Last number used: 78
+Delivery 79 (on top of 78): EXFAT'S LICENCE - notes only:
+notes/kickstarter.md (5.5's BOOKS partition, 14.8.4), CLAUDE.md,
+common/uVersion.pas (79). PANEL_VERSION stays 0.0.70; no code changed.
+- WHY (the owner 2026-12-15 14:36): Wikipedia - Microsoft: "a license is
+  required in order to implement exFAT and use it in a product or
+  device", open source or not.
+- CHECKED (Microsoft's licensing pages): exFAT is Microsoft-patented and
+  licensed (over 100 companies; or through SEGGER, Paragon, Tuxera); the
+  Linux kernel's driver (5.7 on) is "covered under the GPLv2 license".
+- SO: the Zero box's exFAT books partition (5.5) stands on Linux's own
+  driver and exfatprogs - never exFAT code of ours. The Pico firmware:
+  FAT32 only (PicoPanel delivery 03).
+- SEEN HERE: the server -B on x86-64 Linux and linktest (only the build
+  number changed in code).
+
+Delivery 80 (on top of 79): THE PICO'S FIRST NUMBERS - notes only:
+notes/kickstarter.md (14.8: the board on the ResTouch has no WiFi; the
+first numbers, pointed to PicoPanel), CLAUDE.md, common/uVersion.pas
+(80). PANEL_VERSION stays 0.0.70; no code changed.
+- WHY (the owner 2026-12-15): 16:32 the ResTouch's board was a Plus 2,
+  not a Plus 2 W; 17:37 - 18:18 the Presto and a Plus 2 W timed
+  (PicoPanel delivery 04, notes/spike.md 4).
+- SEEN HERE: the server -B on x86-64 Linux and linktest (only the build
+  number changed in code).
+
+Last number used: 80
