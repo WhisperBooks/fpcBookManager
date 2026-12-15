@@ -508,7 +508,7 @@ makers give them.
 | Waveshare Pico-LCD-1.3 | 1.3", 240 x 240 IPS (ST7789) | joystick + 4 buttons | no | Small; a joystick is easier than four buttons for lists. |
 | Waveshare Pico-LCD-1.14 | 1.14", 240 x 135 IPS | - | no | Too small for a library list. |
 | Waveshare Pico-ResTouch-LCD-2.8 | 2.8", 320 x 240 IPS | resistive touch (XPT2046) | yes | Display, touch and SD in one board. |
-| Waveshare Pico-ResTouch-LCD-3.5 | 3.5", 480 x 320 IPS (ILI9488) | resistive touch (XPT2046) | yes (SDIO pins) | The biggest that plugs onto a Pico; about GBP 20. |
+| Waveshare Pico-ResTouch-LCD-3.5 | 3.5", 480 x 320 IPS (ILI9488) | resistive touch (XPT2046) | yes (SDIO pins) | The biggest that plugs onto a Pico; about GBP 20. The owner has one, and a Pico Plus 2 W (14.8). |
 | Pimoroni Presto (whole device) | 4", 480 x 480 IPS | capacitive touch | yes | RP2350B, 8 MB PSRAM, 16 MB flash, RM2 WiFi, in an aluminium stand, USB-C. A finished box already. |
 | Waveshare RP2350-Touch-LCD-3.5 (whole device) | 3.5" IPS | capacitive touch (FT6336) | yes (TF) | Has an RTC chip. WiFi NOT seen in its listing - to check. |
 
@@ -552,13 +552,20 @@ What follows from them:
 
 ### 14.5 The software
 
-- Free Pascal: its support for the Pico chips is experimental, and
-  nothing solid was found for the RP2350. Realistically: C on Raspberry
-  Pi's Pico SDK - cyw43 + lwIP (with its mDNS responder) + mbedTLS +
-  FatFs. A second code base, in another language, to keep in step with
-  the link. This repository's rule ("nothing beyond what comes with FPC";
-  no C++ for the panel) is for this repository; a Pico firmware would be
-  a repository of its own.
+- DECIDED (the owner 2026-12-15 14:09 - 14:16): C/C++ on Raspberry Pi's
+  Pico SDK, in a repository of its own - WhisperBooks/PicoPanel (its
+  delivery 01: the spike's timing tests, notes/spike.md,
+  notes/toolchain.md). MicroPython for throwaway measurements only.
+- Free Pascal: the owner says it does support the Pico (written here
+  before: "experimental, nothing solid found for the RP2350" - that was
+  wrong to leave as it stood). Not chosen all the same: the WiFi's stack
+  (cyw43 + lwIP with its mDNS responder + mbedTLS) and FatFs are the
+  Pico SDK's, in C, and the boards' drivers (Pimoroni's Presto, the
+  ResTouch's demo, the PIO SD drivers) are C and C++ - in Pascal each
+  wants bindings or a port. A second code base, in another language, to
+  keep in step with the link; fpcBookManager's linktest vectors are the
+  check that both agree. This repository's rule ("nothing beyond what
+  comes with FPC"; no C++ for the panel) is for this repository.
 - To write anew: the HTTP server (/info, /books, /book, /slice, /space,
   /pair, /pair/confirm, /pair/ticket, /upload, the /admin/ calls), link 2
   (proofs, signed calls, sessions), the pairing store in flash, the UDP
@@ -739,6 +746,117 @@ dark screen.
 - Selling Prestos with our firmware is still Pimoroni's to agree to
   (14.3), and 8's manufacturer question goes with it.
 
+### 14.8 The ResTouch 3.5 on the Pico Plus 2 W (the owner has both)
+
+The owner, 2026-12-15: 13:26 would the Waveshare Pico-ResTouch-LCD-3.5
+do for a Pico panel + server; 13:30 "I have a Pimoroni Pico Plus 2 W as
+well as one of these upstairs"; 13:34 two 128 GB SD cards come this
+evening, and the Presto any time now. So the spike has two boards, not
+one.
+
+#### 14.8.1 The board (Waveshare's wiki page)
+
+| What | Pico GPIO |
+|---|---|
+| LCD | DC 8, CS 9, CLK 10, backlight 13, RST 15 |
+| Touch (XPT2046) | CS 16, IRQ 17 |
+| SD card (wired for SDIO) | CLK 5, CMD 18, D0 - D3 19 - 22 (D3 is CS in SPI mode) |
+
+- The LCD is an ILI9488 behind a "parallel port to serial chip": written
+  over SPI, RGB565, 60 MHz the fastest Waveshare tested. NO READING BACK
+  (no MISO for the LCD is listed) - fine for a firmware that knows its
+  board (the HAT's tearing-signal look of bookpanel is not needed).
+- LCD and touch share one SPI bus. Waveshare's page says SPI0; GPIO 10 -
+  12 are SPI1's pins on the RP2350 - to see in their demo. The XPT2046
+  wants about 2 MHz, the LCD up to 60: the clock changes for every look
+  at the touch.
+- THE CARD NEEDS PIO. The RP2350 has no SDIO block, and GPIO 5 is no
+  hardware SPI clock pin, so neither the chip's SPI nor an SDIO peripheral
+  can drive it: a PIO SDIO driver (e.g. carlk3's
+  no-OS-FatFS-SD-SDIO-SPI-RPi-Pico, whose pins are set by the program -
+  to check it takes these). 4-bit SDIO at the cards' default 25 MHz is
+  12.5 MB/s - many times the WiFi (14.7.4). In MicroPython the card is
+  SoftSPI only, and slow.
+- 5 V in. The Pico plugs into a female header on its back: the Plus 2 W
+  needs male pins soldered on, its USB end where the board's outline
+  says.
+- Waveshare's FAQ: "the Pico W can't run this display" - its MicroPython
+  firmware leaves too little memory. Not this board's case (14.8.2).
+
+#### 14.8.2 Why it fits the Pico Plus 2 W
+
+- The Plus 2 W's edge pins are the Pico's; the RP2350B's extra pins are
+  on pads inside the headers. Its PSRAM (chip select GPIO 47), the radio's
+  power (GPIO 23) and the BOOT button (GPIO 45) are none of the edge pins
+  the ResTouch takes (5, 8 - 22). No clash.
+- 8 MB of PSRAM: a whole 480 x 320 frame (300 KB) kept there, drawn in
+  it, and only what changed sent to the screen. 14.4's tight RAM does
+  not apply.
+- Current Plus 2 W stock is A2 silicon with erratum RP2350-E9 (Pimoroni:
+  inputs pulled low may want external pull-downs). The touch IRQ (GPIO
+  17) is driven low by the XPT2046 itself - expected fine; if touches
+  stick, poll the XPT2046 instead of the IRQ.
+
+#### 14.8.3 Against the Presto: the same chip, another screen
+
+- The Plus 2 W and the Presto have the same RP2350B, the same RM2 radio,
+  the same 8 MB of PSRAM and 16 MB of flash. THE ONE DIFFERENCE IS THE
+  SCREEN: the Presto's ST7701 is fed every pixel of every frame
+  (14.7.1); the ResTouch's keeps its own picture and is written only
+  when something changes.
+- So the same book from the same card, timed on both, says what the
+  Presto's screen costs - 14.7.5's question answered without darkening
+  a screen. ResTouch about as fast as the Presto with its screen off:
+  the Presto's screen is the cost, and Turbo Mode (or a slower refresh)
+  is worth it there.
+- Range: the Plus 2 W sits behind a board much bigger than itself, its
+  RM2 at one end. Measured where the box would sit, as the Presto in its
+  stand (14.7.4).
+- What the ResTouch lacks beside the Presto: a case, capacitive touch
+  (resistive wants a press and calibrating - Waveshare's demo calibrates
+  each of four directions), the Presto's LEDs. What it has: about GBP 20
+  + the Plus 2 W's about GBP 17, parts anyone can buy, and a screen that
+  takes nothing from the network.
+- 480 x 320 wants a layout of its own (14.3): the HAT's screens at 4/3
+  are 427 x 320, too little left at the sides for the drawn buttons -
+  touched rows and a drawn Back instead.
+
+#### 14.8.4 The two 128 GB cards (come 2026-12-15 evening)
+
+- 128 GB is SDXC, which comes formatted exFAT. Waveshare's demo wants FAT.
+  FatFs can do exFAT (FF_FS_EXFAT, with long names); MicroPython's FAT
+  driver is believed built without it - to check. FOR THE SPIKE: FAT32
+  the whole card, on the Pi 5 (`sudo mkfs.vfat -F 32 -n BOOKS
+  /dev/sdX1` - the card's partition, checked with lsblk first); Windows's
+  own Format will not make FAT32 above 32 GB. FAT32's 4 GB file limit is
+  no limit for books (the largest seen: 842 MB, download-while-playing.md
+  1).
+- For a product: exFAT's licence to check before shipping it in a
+  firmware (Microsoft published the spec in 2019 for Linux; a firmware is
+  not Linux). Not for the spike.
+- SDXC cards take SPI mode as well as SDIO.
+- One card each (ResTouch and Presto), the same books copied onto both
+  from the Pi 5 (rsync - books-not-whole.md); or one card moved between
+  them, for the fairest timing.
+
+#### 14.8.5 The order
+
+MOVED: PicoPanel's notes/spike.md 3 is the order now, and its results
+are kept there. As it was given here:
+
+1. THE PRESTO, the day it comes: MicroPython, as 14.7.3 - a large file
+   served from PSRAM (not the card), timed with curl from the Pi 5,
+   screen still, then drawing.
+2. THE PLUS 2 W ALONE (no ResTouch): Pimoroni's MicroPython, the same
+   file from PSRAM - the WiFi with no screen at all, the baseline. From
+   PSRAM because a card by SoftSPI would time SoftSPI, not the WiFi.
+3. THE PLUS 2 W ON THE RESTOUCH: Waveshare's C demo (written for an
+   RP2040 Pico) built with `PICO_BOARD=pimoroni_pico_plus2_w_rp2350` -
+   screen, touch and the card seen working; small fixes expected.
+4. THE REAL SPIKE in C (14.6, 14.7.3): the card by PIO SDIO, /info,
+   /books, /book (link 1), announced by UDP, a real reader (the Boox) -
+   the same book from the same card on both boards.
+
 ## Sources
 
 - The card's partitions (5.5): Raspberry Pi's boot folder page (the boot
@@ -789,6 +907,12 @@ dark screen.
   https://www.waveshare.com/pico-lcd-1.3.htm,
   https://www.waveshare.com/wiki/Pico-ResTouch-LCD-2.8,
   https://www.waveshare.com/wiki/Pico-ResTouch-LCD-3.5
+- The ResTouch 3.5's pins, its LCD's "parallel port to serial chip", 60 MHz,
+  the Pico W FAQ: https://www.waveshare.com/wiki/Pico-ResTouch-LCD-3.5
+  (14.8); its price, $19.99: https://www.waveshare.com/pico-restouch-lcd-3.5.htm
+- The Pico Plus 2 W's pins (PSRAM CS 47, radio power 23, BOOT 45):
+  https://nuttx.apache.org/docs/latest/platforms/arm/rp23xx/boards/pimoroni-pico-plus-2-w/index.html;
+  erratum RP2350-E9 on its A2 stock: https://shop.pimoroni.com/products/pimoroni-pico-plus-2-w
 - Waveshare RP2350-Touch-LCD-3.5: https://www.waveshare.com/product/rp2350-touch-lcd-3.5.htm
 - Pimoroni Presto: https://shop.pimoroni.com/products/presto and
   https://www.cnx-software.com/2025/04/14/pimoroni-presto-raspberry-pi-rp2350-4-inch-wireless-desktop-touch-display/

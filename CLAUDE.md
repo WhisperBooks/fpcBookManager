@@ -141,10 +141,14 @@ paths from the repository's root. Never commit or push.
 
 ## Session handover (2026-12-08, after delivery 48) - READ THIS FIRST
 
-LATEST (2026-12-15, delivery 76): the work owed here is in deliveries
+LATEST (2026-12-15, delivery 78): the work owed here is in deliveries
 75 - 76 at the end of "Where things stand" - the panel's Power off,
 the one-press code pairing, the 403's words, and older items from the
 LG TV reader's session. Nothing has been built since delivery 74.
+Deliveries 77 - 78 are notes only: the Pico boards the owner has (the
+Presto, a ResTouch 3.5 on a Pico Plus 2 W) - kickstarter.md 14.8 - and
+the Pico firmware's own repository, WhisperBooks/PicoPanel (14.5): the
+Pico work goes on there.
 
 One long session: Bonjour from the server on Linux, then bookmanagerd on
 macOS from nothing to a Mac mini serving with nobody logged in. The
@@ -2352,4 +2356,45 @@ notes only: CLAUDE.md, common/uVersion.pas (76). PANEL_VERSION stays
   there (9af).
 - SEEN HERE: nothing built - notes only.
 
-Last number used: 76
+Delivery 77 (on top of 76): THE RESTOUCH 3.5 ON THE PICO PLUS 2 W -
+notes only: notes/kickstarter.md (14.8 new, 14.3's row, sources),
+notes/panel-power-off.md (5: a second Pico with a card), CLAUDE.md,
+common/uVersion.pas (77). PANEL_VERSION stays 0.0.70; no code changed.
+- WHY (the owner 2026-12-15): 13:26 would Waveshare's
+  Pico-ResTouch-LCD-3.5 do for a Pico panel + server; 13:30 he has one
+  and a Pimoroni Pico Plus 2 W upstairs; 13:34 "yes" to noting it - two
+  128 GB SD cards come this evening, the Presto any time now.
+- IN SHORT: it fits the Plus 2 W (no pin shared with its PSRAM, radio or
+  BOOT; 8 MB of PSRAM holds a whole frame). Its card is wired for SDIO
+  on pins no SPI block can drive: a PIO driver. The SAME CHIP, RADIO and
+  PSRAM as the Presto with a screen that keeps its own picture - so the
+  two side by side say what the Presto's fed screen costs (14.7.5). The
+  128 GB cards are exFAT as they come: FAT32 them on the Pi 5 for the
+  spike. The order: Presto in MicroPython, the Plus 2 W alone (from
+  PSRAM), the ResTouch by Waveshare's C demo, then the real spike in C.
+- SAID, NOT CHECKED: Waveshare's "SPI0" against GPIO 10 - 12 (SPI1's);
+  carlk3's driver on these pins; MicroPython's FAT without exFAT;
+  exFAT's licence for a firmware.
+- SEEN HERE: the server -B on x86-64 Linux and linktest (only the build
+  number changed in code).
+
+Delivery 78 (on top of 77): THE PICO FIRMWARE HAS A REPOSITORY -
+notes only: notes/kickstarter.md (14.5, 14.8.5), CLAUDE.md,
+common/uVersion.pas (78). PANEL_VERSION stays 0.0.70; no code changed.
+- WHY (the owner 2026-12-15): 14:05 the Plus 2 W on the ResTouch lit
+  (backlight), a 32 GB card in it; the Presto came, its demos running;
+  14:09 "this should go in a new repo? Pascal (specifically fpc does
+  support Pico) but C/C++ seems a better fit after Python tests"; 14:16
+  WhisperBooks/PicoPanel made (empty).
+- NOW: 14.5 says it is decided - C/C++ on the Pico SDK, PicoPanel - and
+  why not Free Pascal (the WiFi stack and the boards' drivers are C/C++);
+  "nothing solid found" for FPC is put right as the owner said it.
+  14.8.5's order moved to PicoPanel's notes/spike.md.
+- PICOPANEL'S DELIVERY 01 (a zip of its own, PicoPanel-01-spike.zip):
+  README, CLAUDE.md, the timing tests (speedtest.py; speedtest_c, built
+  here for both boards with SDK 2.3.1), notes/spike.md,
+  notes/toolchain.md. Its CLAUDE.md is where the Pico work goes on.
+- SEEN HERE: the server -B on x86-64 Linux and linktest (only the build
+  number changed in code).
+
+Last number used: 78

@@ -71,6 +71,8 @@ words and says this itself; a reader of before shows them as they are.)
 
 The Pimoroni Presto comes 2026-12-15 (notes/kickstarter.md 14.7 - the
 spike of 14.6 on it). The owner THINKS it is the only Pico he has with
-an SD card slot ("I'd better go check upstairs"). The Presto is not a
+an SD card slot ("I'd better go check upstairs"). (He had another, 2026-12-15
+13:30: a Waveshare Pico-ResTouch-LCD-3.5 and a Pico Plus 2 W -
+notes/kickstarter.md 14.8.) The Presto is not a
 Pi: none of the above applies to it as written (no systemd, no sudo) -
 a Presto box would power down by its own firmware, if at all.
