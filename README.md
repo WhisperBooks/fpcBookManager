@@ -14,9 +14,9 @@ manage it from another computer.
 
 The server speaks **the link** of [epubunum](https://github.com/WhisperBooks/Epubunum)
 (`notes/Link-protocol.md` there): to a reader it is a BookManager. It is
-announced every 2 s, answers `/info`, pairs, lists its books (`/books`) and
-serves them whole, by blocks (`/book`) and their audio by ranges
-(`/slice`). Serving books is all it does so far.
+announced every 2 s, answers `/info`, pairs, lists its books - EPUBs and
+audiobooks - (`/books`) and serves them whole, by blocks (`/book`) and
+their audio by ranges (`/slice`). Serving books is all it does so far.
 
 **Seen working** (the owner's machines; CLAUDE.md has each delivery):
 both programs on Windows (Free Pascal 3.2.2, Lazarus, Win64 - the admin
@@ -200,9 +200,28 @@ id helps then, and every reader paired with the server must pair again:
 `bookmanagerd --activate KEY --new-id` - the admin program asks first.
 Before build 29 this was done unasked.
 
-A book is an `.epub` in a book folder or one of its sub folders. A name
-that begins with a dot is left out, a file's or a folder's (build 29):
+A book is an `.epub` - or, since build 81, an audiobook's `.m4b`, `.m4a`
+or `.mp3` - in a book folder or one of its sub folders. A name that begins with a dot is left out, a file's or a folder's (build 29):
 the `._Title.epub` a Mac leaves on a USB drive, `.Trash-1000`.
+
+**Audiobooks** (build 81; epubunum's notes/ui-audio-only.md has the
+reader's side):
+
+- Put an `.mp3` book's files in **a folder of their own**: the reader makes
+  one book of the files of one folder, by their tags or their numbers. "Disc
+  1" and "Disc 2" as folders are two books for now.
+- The reader takes title, author, chapters and cover out of the files. A
+  `cover.jpg` beside them is not served - the link has no call for a file
+  that is no book - so one with no picture inside gets a made cover.
+- The counts (the log, `--status`, the admin program, the panel) take the
+  `.mp3` files of a folder as one book; the server does not read the tags,
+  so a folder of unrelated `.mp3` files counts as one too.
+- Every reader is given them. epubunum's Delphi reader plays them from
+  0.0.817; a reader that does not know them (an older one, Apple TV, Vega,
+  the LG TV) lists them as books it cannot open.
+- An `.m4b` kept beside the EPUB that was made from it is a second cover in
+  the reader's library: keep such sources outside the book folders.
+- `.aax`, `.flac`, `.ogg`, `.opus`, `.wma`: not listed, no reader plays them.
 
 **A book is listed from its first byte.** Copied straight into a book
 folder (SFTP, a share, a stick) it is there as a book while it arrives,

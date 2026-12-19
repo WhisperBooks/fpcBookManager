@@ -152,7 +152,7 @@ for a player's `/slice`, is not looked at for `/admin/...`.
 | `GET /admin/status` | the state, below |
 | `POST /admin/config` | body: a JSON object with any of `name` (text), `folders` (array of the server's paths), `nick` (text; empty takes it away), `port` (the first port tried, from the next start), `codePairing` (true / false), `direct` (array of IPv4 addresses announced to); what is not named stays. A CHANGE of `codePairing` also ends the code offered and the wait that wrong codes made (off and on again is the owner's way out of that wait). Answer: the state |
 | `POST /admin/rescan` | the folders are looked through again at once. Answer: the state |
-| `GET /admin/browse?path=P` | the server's folder P: `{"ok":true,"path","parent","books":<.epub files in it>,"dirs":[{"name","path"}]}`. P empty: where choosing starts (`/` and the home folder; on Windows the drives), `path` and `parent` empty. `parent` empty = back to the start. Hidden names (a leading dot) are left out. 404: no such folder |
+| `GET /admin/browse?path=P` | the server's folder P: `{"ok":true,"path","parent","books":<books in it: .epub, .m4b, .m4a; its .mp3 files together one>,"dirs":[{"name","path"}]}`. P empty: where choosing starts (`/` and the home folder; on Windows the drives), `path` and `parent` empty. `parent` empty = back to the start. Hidden names (a leading dot) are left out. 404: no such folder |
 | `POST /admin/unpair?id=ID` | ends that pairing. Answer: the state; 404 no such pairing |
 | `POST /admin/pair/refuse` | the code offered is refused: the reader's confirm gets 403. Answer: the state |
 | `POST /admin/reader/pair?id=ID` | asks the reader ID (one of the state's `readers`) to pair: the server POSTs `/pair?client=<its name>&id=<its id>` to the reader, which shows its code. Answer: the state; 404 the reader is not heard now; 403 with the reader's own words, or when ID is paired to manage the server (delivery 29 - an id is anybody's to announce); 502 it was not reached, or answered more than 64 kB. The server waits up to 5 s for the reader to be reached and 5 s for its answer: the caller should wait longer than its usual time (the admin program: 12 s) |
@@ -171,7 +171,7 @@ for a player's `/slice`, is not looked at for `/admin/...`.
      "settings":"<the settings file>","codePairing":true,
      "site":{"registered":true,"claimed":true,"tickets":true},
      "folders":[{"path":"...","exists":true,"free":<bytes, -1 not known>}],
-     "direct":["..."],"books":<count>,"bytes":<their size>,
+     "direct":["..."],"books":<count>,"audiobooks":<how many of those>,"bytes":<their size>,
      "paired":[{"id":"...","name":"...","role":"reader","since":"<UTC>",
                 "how":"code"|"ticket","from":"<address of its last call>",
                 "idle":<s since its last call, -1 none since the start>}],
@@ -185,8 +185,12 @@ To a signed call `pairing` has `codeSealed` in place of `code` (delivery
 is heard go by the system's steady clock since delivery 65 (not the wall's,
 which summer time and a clock set after the start move).
 
-`books` counts the `.epub` files of the folders and their sub folders; a
-name that begins with a dot is left out, a file's or a folder's (delivery
+`books` counts the books of the folders and their sub folders: each
+`.epub`, and since delivery 81 each `.m4b` and `.m4a`, and the `.mp3` files
+of one folder as ONE (`/books` lists every file: the reader puts them
+together). `audiobooks` is how many of `books` are not `.epub`; a server
+before 81 does not say it, and serves none. `bytes` is the size of all the
+files. A name that begins with a dot is left out, a file's or a folder's (delivery
 29 - a Mac's `._Title.epub`, `.Trash-1000`), and is not served either.
 
 `readers` are the readers whose link panel is open now (app `EpubReader`,

@@ -1,8 +1,9 @@
 (* bookmanagerd - a BookManager without a window.
 
-  It serves the .epub books of its folders to epubunum's readers over the
-  link (epubunum's notes/Link-protocol.md): announced every 2 s, /info,
-  pairing, /books, /book, /slice. It has no screen, so it joins its
+  It serves the books of its folders - .epub, and audiobooks: .m4b, .m4a,
+  .mp3 - to epubunum's readers over the link (epubunum's
+  notes/Link-protocol.md): announced every 2 s, /info, pairing, /books,
+  /book, /slice. It has no screen, so it joins its
   owner's account at https://link.epubunum.com with a one-time key
   (--activate) and is then managed from the admin program
   (BookManagerAdmin, a Lazarus program) on another computer.
@@ -75,7 +76,8 @@ begin
   WriteLn('  --status                          whether it runs here, and how it is');
   WriteLn;
   WriteLn('Change its settings (each says so and ends; a server running here takes it at once):');
-  WriteLn('  --add-folder PATH                 serve the .epub books of PATH and its sub folders');
+  WriteLn('  --add-folder PATH                 serve the books (.epub) and audiobooks (.m4b, .m4a, .mp3)');
+  WriteLn('                                    of PATH and its sub folders');
   WriteLn('  --remove-folder PATH              stop serving PATH');
   WriteLn('  --nick NAME                       the name readers SHOW it by ("Bedroom server"); pairings stay');
   WriteLn('  --no-nick                         readers show its name again');
@@ -201,6 +203,8 @@ begin
   else
     WriteLn('shown as   its name (no --nick)');
   WriteLn('books      ', JInt(AStatus, 'books'), ' (', JInt(AStatus, 'bytes') div 1073741824, ' GB)');
+  if JInt(AStatus, 'audiobooks') > 0 then
+    WriteLn('           ', JInt(AStatus, 'audiobooks'), ' of them audiobooks');
   if AStatus.Find('paired', jtArray) <> nil then
     WriteLn('paired     ', TJSONArray(AStatus.Find('paired', jtArray)).Count);
   if not AFull then
@@ -240,7 +244,7 @@ var
   Server: TBookServer;
   Announcer: TAnnouncer;
   Advert: TBonjourAdvert;
-  Port, Count: Integer;
+  Port, Count, Audio: Integer;
   Bytes: Int64;
   List: TStringDynArray;
   I: Integer;
@@ -255,8 +259,11 @@ begin
   for I := 0 to High(List) do
     if not DirectoryExists(List[I]) then
       Log('library: %s is not there now', [List[I]]);
-  Books.Totals(Count, Bytes);
-  Log('library: %d book(s), %.1f GB', [Count, Bytes / 1073741824]);
+  Books.Totals(Count, Audio, Bytes);
+  if Audio > 0 then
+    Log('library: %d book(s), %d of them audiobooks, %.1f GB', [Count, Audio, Bytes / 1073741824])
+  else
+    Log('library: %d book(s), %.1f GB', [Count, Bytes / 1073741824]);
   Readers := TReaders.Create(ASettings);
   Server := TBookServer.Create(ASettings, Books, Readers);
   Port := Server.Start;

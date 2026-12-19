@@ -21,7 +21,7 @@ uses
 
 const
   { The panel's version: the build of the repository it came with. }
-  PANEL_VERSION = '0.0.70';
+  PANEL_VERSION = '0.0.81';
 
 type
   TPanel = class;
@@ -1491,6 +1491,9 @@ begin
   Result := nil;
   AddLine(Result, Line_('Books', JNum(APanel.Status, 'books') + ' (' +
     HumanBytes(JInt(APanel.Status, 'bytes', -1)) + ')', C_TEXT));
+  // (a server before 81 says none)
+  if JInt(APanel.Status, 'audiobooks', 0) > 0 then
+    AddLine(Result, Line_('Audiobooks', JNum(APanel.Status, 'audiobooks') + ' of them', C_TEXT));
   if JCount(APanel.Status, 'folders') = 0 then
     AddLine(Result, Line_('', 'No book folder yet: bookmanagerd --add-folder, or the admin program.', C_AMBER));
   for I := 0 to JCount(APanel.Status, 'folders') - 1 do

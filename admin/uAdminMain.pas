@@ -664,7 +664,12 @@ begin
       if Kept < ListFolders.Items.Count then
         ListFolders.ItemIndex := Kept;
     end;
-    LabelBooks.Caption := Format('%d book(s), %s', [JInt(AStatus, 'books', 0), SizeText(JInt(AStatus, 'bytes', 0))]);
+    // (a server before 81 says no "audiobooks" and serves none)
+    if JInt(AStatus, 'audiobooks', 0) > 0 then
+      LabelBooks.Caption := Format('%d book(s) (%d audiobooks), %s', [JInt(AStatus, 'books', 0),
+        JInt(AStatus, 'audiobooks', 0), SizeText(JInt(AStatus, 'bytes', 0))])
+    else
+      LabelBooks.Caption := Format('%d book(s), %s', [JInt(AStatus, 'books', 0), SizeText(JInt(AStatus, 'bytes', 0))]);
 
     // who is paired
     Shown := '';

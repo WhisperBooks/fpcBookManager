@@ -1,5 +1,12 @@
-(* The books the server serves: every .epub in its folders and their sub
-  folders, listed for /books and checked for /book and /slice.
+(* The books the server serves: every .epub and, since delivery 81, every
+  audiobook's file (.m4b, .m4a, .mp3) in its folders and their sub folders,
+  listed for /books and checked for /book and /slice.
+
+  AN AUDIOBOOK (epubunum's notes/ui-audio-only.md) is listed as any book: no
+  field of /books says which kind one is, the reader knows it by its name's
+  end. A folder of .mp3 files is an entry a file - the reader puts them
+  together, by tags that only it reads. BookTypeOf is the one place that
+  says what is a book.
 
   The folders are looked through again when a list is asked for and the
   last look is older than LIBRARY_SECONDS (a reader asks every 20 s; a
@@ -47,6 +54,8 @@ type
     FListAt: TDateTime;
     { The books in it. }
     FCount: Integer;
+    { Those of them that are audiobooks. }
+    FAudio: Integer;
     { Their bytes. }
     FBytes: Int64;
     { Counts the calls of SetFolders: a look begun before one is not
@@ -71,20 +80,29 @@ type
     { /books' answer: the books (path, name, folder, size, modified,
       downloadable, streamable) and no offers. }
     function BooksJson: string;
-    { Whether APath is a book that may be read: an .epub that exists in
-      one of the folders or their sub folders. AFull: the path that was
+    { Whether APath is a book that may be read: a file BookTypeOf knows that
+      exists in one of the folders or their sub folders. AFull: the path that was
       looked at, whole - THE ONE TO OPEN (delivery 29: the path as the
       caller wrote it was opened, which is not the same text - "~", a
       backslash and ".." are taken apart on the way to AFull); '' when
       the answer is False. }
     function MayGet(const APath: string; out AFull: string): Boolean;
-    { How many books the last list had, and their bytes - at once: the
+    { How many books the last list had, how many of those are audiobooks
+      (AAudio; the .mp3 files of one folder count as ONE: most often they
+      are - the server does not read the tags that would say), and the
+      bytes of them all - at once: the
       folders are looked through first only when there is no list (the
       start, SetFolders); an old list is made again in a thread of its
       own, for the next call (delivery 24: the admin program asks every
       2 s and waits 4). }
-    procedure Totals(out ACount: Integer; out ABytes: Int64);
+    procedure Totals(out ACount, AAudio: Integer; out ABytes: Int64);
   end;
+
+{ The type a book's file is sent as, by its name's end (any case):
+  application/epub+zip for an .epub, audio/mp4 for an .m4b or .m4a,
+  audio/mpeg for an .mp3; '' = no book. The kinds are those of epubunum's
+  IsAudioBookName and of PicoPanel's catalog_type. }
+function BookTypeOf(const AFileName: string): string;
 
 { The bytes free for a user's files on the volume AFolder is on (-1 =
   not known). }
@@ -95,8 +113,9 @@ function FreeSpace(const AFolder: string): Int64;
 function BrowseRoots: TStringDynArray;
 
 { The sub folders of AFolder (their names, sorted, hidden ones left out)
-  into ADirs, and how many .epub files are in AFolder itself: False when
-  it is not a folder that can be read. }
+  into ADirs, and how many books are in AFolder itself (its .mp3 files
+  count as one, as in TLibrary.Totals): False when it is not a folder that
+  can be read. }
 function BrowseFolder(const AFolder: string; ADirs: TStrings; out ABooks: Integer): Boolean;
 
 implementation
@@ -105,6 +124,27 @@ uses
   // Unix gives fpStatFS and its TStatFS (BaseUnix was named too: unused -
   // the compiler's hint, delivery 48)
   DateUtils, {$ifdef windows} Windows, {$endif} {$ifdef unix} Unix, {$endif} uLog;
+
+function BookTypeOf(const AFileName: string): string;
+var
+  Ext: string;
+begin
+  Ext := LowerCase(ExtractFileExt(AFileName));
+  if Ext = '.epub' then
+    Result := 'application/epub+zip'
+  else if (Ext = '.m4b') or (Ext = '.m4a') then
+    Result := 'audio/mp4'
+  else if Ext = '.mp3' then
+    Result := 'audio/mpeg'
+  else
+    Result := '';
+end;
+
+{ Whether a book's file is one of an .mp3 book's, which may have many. }
+function IsMp3(const AFileName: string): Boolean;
+begin
+  Result := SameText(ExtractFileExt(AFileName), '.mp3');
+end;
 
 function FreeSpace(const AFolder: string): Int64;
 {$ifdef windows}
@@ -166,8 +206,10 @@ function BrowseFolder(const AFolder: string; ADirs: TStrings; out ABooks: Intege
 var
   Rec: TSearchRec;
   Names: TStringList;
+  Mp3: Boolean;
 begin
   ABooks := 0;
+  Mp3 := False;
   ADirs.Clear;
   Result := (AFolder <> '') and (Pos(#0, AFolder) = 0) and DirectoryExists(AFolder);
   if not Result then
@@ -181,7 +223,14 @@ begin
             Continue;
           if (Rec.Attr and faDirectory) <> 0 then
             Names.Add(Rec.Name)
-          else if SameText(ExtractFileExt(Rec.Name), '.epub') then
+          else if IsMp3(Rec.Name) then
+          begin
+            // a folder's .mp3 files: one book
+            if not Mp3 then
+              Inc(ABooks);
+            Mp3 := True;
+          end
+          else if BookTypeOf(Rec.Name) <> '' then
             Inc(ABooks);
         until FindNext(Rec) <> 0;
       finally
@@ -396,7 +445,7 @@ var
   Books: TJSONArray;
   Seen: TStringList;
   List: TStringDynArray;
-  Count: Integer;
+  Count, Audio: Integer;
   Bytes: Int64;
   Text, Top: string;
   I, Generation: Integer;
@@ -409,7 +458,10 @@ var
     O: TJSONObject;
     Subs: TStringList;
     K: Integer;
+    Mp3: Boolean;
   begin
+    // an .mp3 file of this folder was counted: the others are its book's
+    Mp3 := False;
     Subs := TStringList.Create;
     try
       if FindFirst(IncludeTrailingPathDelimiter(ADir) + '*', FIND_ALL, Rec) = 0 then
@@ -430,7 +482,7 @@ var
               Subs.Add(Path);
               Continue;
             end;
-            if not SameText(ExtractFileExt(Rec.Name), '.epub') then
+            if BookTypeOf(Rec.Name) = '' then
               Continue;
             if Seen.IndexOf(ExpandFileName(Path)) >= 0 then
               Continue;
@@ -449,8 +501,16 @@ var
             O.Add('downloadable', 'always');
             O.Add('streamable', True);
             Books.Add(O);
-            Inc(Count);
             Inc(Bytes, Rec.Size);
+            if IsMp3(Rec.Name) then
+            begin
+              if Mp3 then
+                Continue;
+              Mp3 := True;
+            end;
+            Inc(Count);
+            if not SameText(ExtractFileExt(Rec.Name), '.epub') then
+              Inc(Audio);
           until FindNext(Rec) <> 0;
         finally
           // (the Windows unit has a FindClose of its own)
@@ -473,6 +533,7 @@ begin
     FLock.Leave;
   end;
   Count := 0;
+  Audio := 0;
   Bytes := 0;
   Root := TJSONObject.Create;
   Seen := TStringList.Create;
@@ -512,6 +573,7 @@ begin
       FList := Text;
       FListAt := Now;
       FCount := Count;
+      FAudio := Audio;
       FBytes := Bytes;
     end;
   finally
@@ -562,7 +624,7 @@ var
 begin
   Result := False;
   AFull := '';
-  if (APath = '') or (Pos(#0, APath) > 0) or not SameText(ExtractFileExt(APath), '.epub') then
+  if (APath = '') or (Pos(#0, APath) > 0) or (BookTypeOf(APath) = '') then
     Exit;
   Full := ExpandFileName(APath);
   if not FileExists(Full) then
@@ -584,7 +646,7 @@ begin
     end;
 end;
 
-procedure TLibrary.Totals(out ACount: Integer; out ABytes: Int64);
+procedure TLibrary.Totals(out ACount, AAudio: Integer; out ABytes: Int64);
 var
   None, Old: Boolean;
 begin
@@ -618,6 +680,7 @@ begin
   FLock.Enter;
   try
     ACount := FCount;
+    AAudio := FAudio;
     ABytes := FBytes;
   finally
     FLock.Leave;

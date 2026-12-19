@@ -1697,7 +1697,7 @@ begin
         Offset / (1024 * 1024)]))
     else
       W.TimeAs(Format('book: %s to %s', [Tidy(ExtractFileName(Full)), Whom]));
-    SendStream(AResponse, 200, 'application/epub+zip', W, Count);
+    SendStream(AResponse, 200, BookTypeOf(Full), W, Count);
   end;
   AResponse.SetCustomHeader('X-Link-Size', IntToStr(Size));
   AResponse.SetCustomHeader('X-Link-Offset', IntToStr(Offset));
@@ -1728,8 +1728,13 @@ begin
     Exit;
   end;
   Kind := Tidy(QueryValue(ACall.Query, 'type'));
+  // not said: an .mp3 audiobook's file is no MP4 (delivery 81); a sound
+  // inside an .epub is the link's audio/mp4
   if Kind = '' then
-    Kind := 'audio/mp4';
+    if BookTypeOf(Full) = 'audio/mpeg' then
+      Kind := 'audio/mpeg'
+    else
+      Kind := 'audio/mp4';
   // a Range is RELATIVE TO THE SLICE: the player sees a file of its own
   if ParseByteRange(ACall.Range, Wanted, First, Last) then
   begin
@@ -1747,7 +1752,7 @@ var
   O, P: TJSONObject;
   A: TJSONArray;
   List: TStringDynArray;
-  I, Count: Integer;
+  I, Count, Audio: Integer;
   Bytes: Int64;
   Tick: QWord;
 begin
@@ -1787,8 +1792,10 @@ begin
     List := FSettings.Direct;
     for I := 0 to High(List) do
       A.Add(List[I]);
-    FLibrary.Totals(Count, Bytes);
+    FLibrary.Totals(Count, Audio, Bytes);
     Result.Add('books', Count);
+    // how many of them are audiobooks (delivery 81)
+    Result.Add('audiobooks', Audio);
     Result.Add('bytes', Bytes);
     Result.Add('paired', FSettings.PairedJson);
     // the readers whose link panel is open now: those that show a code

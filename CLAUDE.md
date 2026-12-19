@@ -76,7 +76,8 @@ notes/Admin-protocol.md.
   kept, shown or logged (uLog scrubs control characters besides).
 - WHAT A CALLER SAYS IS CHECKED BEFORE IT IS USED: two numbers of a
   caller are never added before they are checked; a path is served only
-  when it is an .epub inside a book folder; a role comes from the link
+  when it is a book (uLibrary.BookTypeOf: .epub; .m4b, .m4a, .mp3 since
+  delivery 81) inside a book folder; a role comes from the link
   site's word or the admin token, never from the caller.
 - No absolute paths, user names, machine names or e-mail addresses in
   tracked files.
@@ -144,7 +145,7 @@ paths from the repository's root. Never commit or push.
 LATEST (2026-12-15, delivery 78): the work owed here is in deliveries
 75 - 76 at the end of "Where things stand" - the panel's Power off,
 the one-press code pairing, the 403's words, and older items from the
-LG TV reader's session. Nothing has been built since delivery 74.
+LG TV reader's session. No code between 74 and 81 (audiobooks).
 Deliveries 77 - 78 are notes only: the Pico boards the owner has (the
 Presto, a ResTouch 3.5 on a Pico Plus 2 W) - kickstarter.md 14.8 - and
 the Pico firmware's own repository, WhisperBooks/PicoPanel (14.5): the
@@ -2422,4 +2423,58 @@ first numbers, pointed to PicoPanel), CLAUDE.md, common/uVersion.pas
 - SEEN HERE: the server -B on x86-64 Linux and linktest (only the build
   number changed in code).
 
-Last number used: 80
+Delivery 81 (on top of 80): AUDIOBOOKS LISTED AND SERVED - .m4b, .m4a, .mp3
+beside .epub. Files: server/uLibrary.pas, server/uServer.pas,
+server/bookmanagerd.lpr, admin/uAdminMain.pas, panel/uPanelUi.pas
+(PANEL_VERSION 0.0.81), common/uVersion.pas (81), README.md,
+notes/Admin-protocol.md, notes/books-not-whole.md, CLAUDE.md.
+- WHY (the owner 2026-12-19 15:29): "now needs to be aware of audiobooks as
+  well as epub - check the new notes/ in Epubunum in particular". Built to
+  epubunum's notes/Link-protocol.md 7 (its zip 817) and
+  notes/ui-audio-only.md; its notes/audiobooks.md is the OLDER note that
+  ui-audio-only.md replaced. The same as PicoPanel's 73 - 74.
+- uLibrary.BookTypeOf IS THE ONE PLACE that says what is a book, and its
+  type. /books has no field for the KIND (the reader goes by the name's
+  end) and an entry for EVERY .mp3 file (the reader puts a folder's
+  together). Every rule of before holds for them: no dot names, no links,
+  inside a book folder only.
+- uServer: a whole /book is sent as its own type (was application/epub+zip
+  for all); /slice without type= is audio/mpeg for an .mp3.
+- COUNTS: "books" is both kinds, the .mp3 files of one folder ONE book (a
+  folder of 60 parts was not to say 60); "audiobooks", new in the state,
+  how many of them. The log, --status, the admin program's Library tab and
+  the panel's Library screen say it when there are any. A guess by the
+  folder: the server reads no tags. Admin program and panel of before work
+  with it, and these with a server of before.
+- NOT DONE, WITH WHY: cover.jpg / folder.jpg beside an audiobook is 404.
+  The Delphi reader ASKS for it (uReaderCovers.AudioPicture: nine names by
+  /book when the files hold no picture), but no call of the link gives a
+  file that is no book: the link's note says how first (PicoPanel's
+  handoff-epubunum.md 11 says the same). ASK the owner.
+- READERS THAT DO NOT KNOW THEM (a Delphi one before 0.0.816, ReaderTVOS,
+  ReaderVega, ReaderWebOS) are given them too: books they cannot open.
+- notes/books-not-whole.md: its proposal A must not be built for audio as
+  written (no ZIP end) - said there.
+- SEEN, NOT CHANGED: /admin/browse counts a link to a book, which is
+  neither listed nor served (so before 81 too).
+- SEEN HERE (x86-64 Linux, FPC 3.2.2): the server, linktest and the panel
+  -B, the admin program by lazbuild (compiled, not run): no message that 80
+  has not; macOS aarch64 and x86_64 by tools/check-macos.sh: exit 0. 64
+  checks against the running server over link 2 (a reader paired by the
+  code; signed /books, /book, /slice): the list, every file whole, a block
+  and a Range byte for byte, the types, and 404 for a link, dot names, .aax,
+  .txt, cover.jpg, a path out of the folders. epubunum's OWN uAudioBook.pas
+  (0.0.819), built with FPC over /book blocks: an .m4b's three chapters by
+  name, title, author and reader; "Dune 1, 2, 10.mp3" one book in that
+  order; two single .mp3 files of one folder two books. The panel in --sim.
+- NOT KNOWN UNTIL THE OWNER'S MACHINES: a real reader playing one from this
+  server; a long .m4b from the Zero 2 W (its index is fetched whole before
+  the first sound - 6 - 12 MB for 29 hours, PicoPanel's spike.md 39); the
+  admin program's line; Windows.
+- OWED TO epubunum's notes (its own zip): Link-protocol.md 5, "404 ...
+  unless the path is an .epub" -> a book, .m4b / .m4a / .mp3 too;
+  ui-audio-only.md 8's end and 9.4 ("no server of ours lists them"):
+  bookmanagerd does since 81, the PicoPanel since 73; the Delphi
+  BookManager (uLink's LinkIsBookFile) does not.
+
+Last number used: 81

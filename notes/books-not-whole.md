@@ -123,6 +123,16 @@ has not all arrived has none. So:
 Wanted before building: the owner's word - and his choice whether the
 Delphi BookManager (epubunum's uLink) gets the same in the same breath.
 
+AUDIOBOOKS (delivery 81 - they are listed and served since): the check
+above is for `.epub` ONLY. An `.m4b`, `.m4a` or `.mp3` has no ZIP end: built
+as written for every book, it would leave all of them out. What one that is
+not whole looks like (by the formats - not tried): an `.m4b` / `.m4a` is a
+row of boxes, each with its length, so one cut short ends inside a box (the
+boxes' headers alone say so: a few small reads); an `.mp3` has no end to
+look for - one cut short is a shorter one. The Delphi reader leaves out a
+file it cannot read and tries it again after 10 minutes (epubunum's
+ui-audio-only.md 6).
+
 ## 6. Serving while receiving - NOT KNOWN
 
 - THE TIMELINE: the LG probe's first run ended at 17:58 with a book
